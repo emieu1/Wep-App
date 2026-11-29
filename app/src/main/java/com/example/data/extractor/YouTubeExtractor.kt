@@ -1,0 +1,433 @@
+package com.example.data.extractor
+
+import com.example.model.ExtractedMedia
+import com.example.model.MediaPlatform
+import com.example.model.QualityOption
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+
+class YouTubeExtractor(private val client: OkHttpClient) {
+
+    private data class InnerTubeClientProfile(
+        val name: String,
+        val clientName: String,
+        val clientVersion: String,
+        val clientHeaderId: String,
+        val userAgent: String,
+        val extraClientFields: Map<String, Any> = emptyMap(),
+        val thirdPartyEmbedUrl: String? = null
+    )
+
+    private val profiles = listOf(
+        InnerTubeClientProfile(
+            name = "ANDROID_VR",
+            clientName = "ANDROID_VR",
+            clientVersion = "1.60.19",
+            clientHeaderId = "28",
+            userAgent = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            extraClientFields = mapOf(
+                "deviceMake" to "Oculus",
+                "deviceModel" to "Quest 3",
+                "androidSdkVersion" to 32,
+                "osName" to "Android",
+                "osVersion" to "12L",
+                "hl" to "th",
+                "gl" to "TH"
+            )
+        ),
+        InnerTubeClientProfile(
+            name = "IOS",
+            clientName = "IOS",
+            clientVersion = "20.10.4",
+            clientHeaderId = "5",
+            userAgent = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_1 like Mac OS X;)",
+            extraClientFields = mapOf(
+                "deviceMake" to "Apple",
+                "deviceModel" to "iPhone16,2",
+                "osName" to "iPhone",
+                "osVersion" to "18.3.1.22D72",
+                "hl" to "th",
+                "gl" to "TH"
+            )
+        ),
+        InnerTubeClientProfile(
+            name = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+            clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+            clientVersion = "2.0",
+            clientHeaderId = "85",
+            userAgent = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
+            extraClientFields = mapOf(
+                "hl" to "th",
+                "gl" to "TH"
+            ),
+            thirdPartyEmbedUrl = "https://www.youtube.com"
+        )
+    )
+
+    suspend fun extract(sourceUrl: String): Result<ExtractedMedia> = withContext(Dispatchers.IO) {
+        val videoId = UrlParser.extractYouTubeVideoId(sourceUrl)
+            ?: return@withContext Result.failure(IllegalArgumentException("ไม่พบรหัสวิดีโอ YouTube ในลิงก์นี้"))
+
+        var lastError: String? = null
+
+        for (profile in profiles) {
+            try {
+                val json = fetchPlayerJson(videoId, profile) ?: continue
+                val playability = json.optJSONObject("playabilityStatus")
+                val status = playability?.optString("status").orEmpty()
+                if (status != "OK") {
+                    val reason = playability?.optString("reason").orEmpty()
+                    if (reason.isNotBlank()) lastError = reason
+                    continue
+                }
+                val parsed = parsePlayerResponse(sourceUrl, videoId, json, profile.userAgent)
+                if (parsed != null && (parsed.videoQualities.isNotEmpty() || parsed.audioQualities.isNotEmpty())) {
+                    return@withContext Result.success(parsed)
+                }
+            } catch (e: Exception) {
+                lastError = e.message
+            }
+        }
+
+        // Fallback: parse watch HTML page ytInitialPlayerResponse
+        try {
+            val htmlParsed = extractFromWatchHtml(sourceUrl, videoId)
+            if (htmlParsed != null && (htmlParsed.videoQualities.isNotEmpty() || htmlParsed.audioQualities.isNotEmpty())) {
+                return@withContext Result.success(htmlParsed)
+            }
+        } catch (e: Exception) {
+            lastError = e.message
+        }
+
+        Result.failure(
+            IllegalStateException(
+                lastError?.takeIf { it.isNotBlank() }
+                    ?: "ไม่สามารถดึงสตรีมวิดีโอจาก YouTube ได้ (วิดีโออาจเป็นส่วนตัว จำกัดอายุ หรือสตรีมสด)"
+            )
+        )
+    }
+
+    private fun fetchPlayerJson(videoId: String, profile: InnerTubeClientProfile): JSONObject? {
+        val clientObj = JSONObject().apply {
+            put("clientName", profile.clientName)
+            put("clientVersion", profile.clientVersion)
+            profile.extraClientFields.forEach { (k, v) -> put(k, v) }
+        }
+        val contextObj = JSONObject().apply {
+            put("client", clientObj)
+            if (profile.thirdPartyEmbedUrl != null) {
+                put("thirdParty", JSONObject().put("embedUrl", profile.thirdPartyEmbedUrl))
+            }
+        }
+        val bodyJson = JSONObject().apply {
+            put("videoId", videoId)
+            put("context", contextObj)
+            put("contentCheckOk", true)
+            put("racyCheckOk", true)
+        }
+
+        val request = Request.Builder()
+            .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+            .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .header("User-Agent", profile.userAgent)
+            .header("X-YouTube-Client-Name", profile.clientHeaderId)
+            .header("X-YouTube-Client-Version", profile.clientVersion)
+            .header("Origin", "https://www.youtube.com")
+            .header("Content-Type", "application/json")
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return null
+            val raw = response.body?.string() ?: return null
+            return JSONObject(raw)
+        }
+    }
+
+    private fun extractFromWatchHtml(sourceUrl: String, videoId: String): ExtractedMedia? {
+        val ua = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        val request = Request.Builder()
+            .url("https://m.youtube.com/watch?v=$videoId")
+            .header("User-Agent", ua)
+            .header("Accept-Language", "th-TH,th;q=0.9,en;q=0.8")
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return null
+            val html = response.body?.string() ?: return null
+            val marker = "var ytInitialPlayerResponse = "
+            val start = html.indexOf(marker)
+            if (start == -1) return null
+            val jsonStart = start + marker.length
+            val extractedJson = extractBalancedJson(html, jsonStart) ?: return null
+            return parsePlayerResponse(sourceUrl, videoId, JSONObject(extractedJson), ua)
+        }
+    }
+
+    private fun extractBalancedJson(text: String, startIndex: Int): String? {
+        if (startIndex >= text.length || text[startIndex] != '{') return null
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (i in startIndex until text.length) {
+            val ch = text[i]
+            if (inString) {
+                if (escaped) {
+                    escaped = false
+                } else if (ch == '\\') {
+                    escaped = true
+                } else if (ch == '"') {
+                    inString = false
+                }
+            } else {
+                when (ch) {
+                    '"' -> inString = true
+                    '{' -> depth++
+                    '}' -> {
+                        depth--
+                        if (depth == 0) return text.substring(startIndex, i + 1)
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun parsePlayerResponse(
+        sourceUrl: String,
+        videoId: String,
+        json: JSONObject,
+        userAgent: String
+    ): ExtractedMedia? {
+        val streamingData = json.optJSONObject("streamingData") ?: return null
+        val videoDetails = json.optJSONObject("videoDetails")
+
+        val title = videoDetails?.optString("title")?.takeIf { it.isNotBlank() } ?: "YouTube Video"
+        val author = videoDetails?.optString("author")?.takeIf { it.isNotBlank() } ?: "YouTube"
+        val durationSeconds = videoDetails?.optString("lengthSeconds")?.toLongOrNull() ?: 0L
+        val thumbnailUrl = pickBestThumbnail(videoDetails?.optJSONObject("thumbnail")?.optJSONArray("thumbnails"))
+            ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+
+        val headers = mapOf("User-Agent" to userAgent)
+
+        val progressiveFormats = streamingData.optJSONArray("formats") ?: JSONArray()
+        val adaptiveFormats = streamingData.optJSONArray("adaptiveFormats") ?: JSONArray()
+
+        // 1. Find AAC M4A audio tracks (compatible with Android native MediaMuxer MP4 output)
+        data class RawAudio(
+            val itag: Int,
+            val url: String,
+            val mimeType: String,
+            val bitrateKbps: Int,
+            val sizeBytes: Long?,
+            val isM4a: Boolean
+        )
+
+        val rawAudios = mutableListOf<RawAudio>()
+        for (i in 0 until adaptiveFormats.length()) {
+            val fmt = adaptiveFormats.optJSONObject(i) ?: continue
+            val url = fmt.optString("url").takeIf { it.isNotBlank() } ?: continue
+            val mime = fmt.optString("mimeType")
+            if (!mime.startsWith("audio/")) continue
+            val isM4a = mime.contains("audio/mp4", ignoreCase = true) || mime.contains("mp4a", ignoreCase = true)
+            val bitrate = fmt.optInt("bitrate", 0) / 1000
+            val size = fmt.optString("contentLength").toLongOrNull()
+            rawAudios.add(
+                RawAudio(
+                    itag = fmt.optInt("itag"),
+                    url = url,
+                    mimeType = if (isM4a) "audio/mp4" else "audio/webm",
+                    bitrateKbps = bitrate.coerceAtLeast(64),
+                    sizeBytes = size,
+                    isM4a = isM4a
+                )
+            )
+        }
+
+        val bestM4aAudio = rawAudios
+            .filter { it.isM4a }
+            .maxByOrNull { it.bitrateKbps }
+
+        val audioOptions = rawAudios
+            .filter { it.isM4a }
+            .sortedByDescending { it.bitrateKbps }
+            .distinctBy { (it.bitrateKbps / 32) }
+            .take(3)
+            .mapIndexed { idx, audio ->
+                val tier = when {
+                    idx == 0 && audio.bitrateKbps >= 120 -> "เสียงชัดสูง (M4A)"
+                    else -> "เสียงมาตรฐาน (M4A)"
+                }
+                QualityOption(
+                    id = "yt_audio_${audio.itag}",
+                    label = "$tier • ${audio.bitrateKbps} kbps",
+                    resolutionHeight = 0,
+                    mimeType = "audio/mp4",
+                    fileExtension = "m4a",
+                    fileSizeBytes = audio.sizeBytes,
+                    bitrateKbps = audio.bitrateKbps,
+                    videoUrl = audio.url,
+                    audioUrl = null,
+                    isAudioOnly = true,
+                    requiresMuxing = false,
+                    badgeText = "ไฟล์เสียง",
+                    requestHeaders = headers
+                )
+            }
+
+        val videoOptions = mutableListOf<QualityOption>()
+        val seenHeights = mutableSetOf<String>()
+
+        // 2. Progressive formats (already muxed video + audio)
+        for (i in 0 until progressiveFormats.length()) {
+            val fmt = progressiveFormats.optJSONObject(i) ?: continue
+            val url = fmt.optString("url").takeIf { it.isNotBlank() } ?: continue
+            val mime = fmt.optString("mimeType")
+            if (!mime.contains("video/mp4", ignoreCase = true)) continue
+            val height = fmt.optInt("height", 0)
+            if (height <= 0) continue
+            val fps = fmt.optInt("fps", 30)
+            val qualityLabel = fmt.optString("qualityLabel").ifBlank { "${height}p" }
+            val size = fmt.optString("contentLength").toLongOrNull()
+            val bitrate = fmt.optInt("bitrate", 0) / 1000
+            val key = "${height}_${if (fps > 45) 60 else 30}_prog"
+            if (seenHeights.add(key)) {
+                videoOptions.add(
+                    QualityOption(
+                        id = "yt_prog_${fmt.optInt("itag")}",
+                        label = formatResolutionLabel(height, fps, qualityLabel),
+                        resolutionHeight = height,
+                        fps = fps,
+                        mimeType = "video/mp4",
+                        fileExtension = "mp4",
+                        fileSizeBytes = size,
+                        bitrateKbps = bitrate.takeIf { it > 0 },
+                        videoUrl = url,
+                        audioUrl = null,
+                        isAudioOnly = false,
+                        requiresMuxing = false,
+                        badgeText = "พร้อมเล่นทันที",
+                        requestHeaders = headers
+                    )
+                )
+            }
+        }
+
+        // 3. Adaptive H.264 MP4 formats paired with best M4A audio -> muxed natively on-device!
+        if (bestM4aAudio != null) {
+            val adaptiveCandidates = mutableListOf<JSONObject>()
+            for (i in 0 until adaptiveFormats.length()) {
+                val fmt = adaptiveFormats.optJSONObject(i) ?: continue
+                val url = fmt.optString("url").takeIf { it.isNotBlank() } ?: continue
+                val mime = fmt.optString("mimeType")
+                // Prefer AVC1/H.264 in MP4 container so Android MediaMuxer outputs universally playable MP4
+                val isMp4H264 = mime.contains("video/mp4", ignoreCase = true) &&
+                    (mime.contains("avc1", ignoreCase = true) || !mime.contains("av01", ignoreCase = true))
+                if (isMp4H264 && fmt.optInt("height", 0) >= 240) {
+                    adaptiveCandidates.add(fmt)
+                }
+            }
+
+            // Sort by height desc, fps desc, bitrate desc so we pick cleanest stream per tier
+            adaptiveCandidates.sortWith(
+                compareByDescending<JSONObject> { it.optInt("height", 0) }
+                    .thenByDescending { it.optInt("fps", 30) }
+                    .thenByDescending { it.optInt("bitrate", 0) }
+            )
+
+            val adaptiveKeys = mutableSetOf<String>()
+            val existingProgHeights = videoOptions.map { it.resolutionHeight }.toSet()
+
+            for (fmt in adaptiveCandidates) {
+                val height = fmt.optInt("height", 0)
+                val fps = fmt.optInt("fps", 30)
+                val fpsBucket = if (fps > 45) 60 else 30
+                // Skip adaptive 360p if progressive 360p already exists
+                if (height <= 360 && existingProgHeights.contains(height)) continue
+                val key = "${height}_$fpsBucket"
+                if (!adaptiveKeys.add(key)) continue
+
+                val url = fmt.optString("url")
+                val videoSize = fmt.optString("contentLength").toLongOrNull()
+                val combinedSize = if (videoSize != null && bestM4aAudio.sizeBytes != null) {
+                    videoSize + bestM4aAudio.sizeBytes
+                } else {
+                    videoSize
+                }
+                val bitrate = fmt.optInt("bitrate", 0) / 1000
+                val qualityLabel = fmt.optString("qualityLabel").ifBlank { "${height}p" }
+
+                videoOptions.add(
+                    QualityOption(
+                        id = "yt_adapt_${fmt.optInt("itag")}",
+                        label = formatResolutionLabel(height, fps, qualityLabel),
+                        resolutionHeight = height,
+                        fps = fps,
+                        mimeType = "video/mp4",
+                        fileExtension = "mp4",
+                        fileSizeBytes = combinedSize,
+                        bitrateKbps = bitrate.takeIf { it > 0 },
+                        videoUrl = url,
+                        audioUrl = bestM4aAudio.url,
+                        isAudioOnly = false,
+                        requiresMuxing = true,
+                        badgeText = "รวมภาพ+เสียงในเครื่อง",
+                        requestHeaders = headers
+                    )
+                )
+            }
+        }
+
+        val sortedVideos = videoOptions
+            .sortedWith(
+                compareByDescending<QualityOption> { it.resolutionHeight }
+                    .thenByDescending { it.fps ?: 30 }
+                    .thenBy { it.requiresMuxing }
+            )
+
+        return ExtractedMedia(
+            sourceUrl = sourceUrl,
+            platform = MediaPlatform.YOUTUBE,
+            title = title,
+            author = author,
+            durationSeconds = durationSeconds,
+            thumbnailUrl = thumbnailUrl,
+            videoQualities = sortedVideos,
+            audioQualities = audioOptions
+        )
+    }
+
+    private fun pickBestThumbnail(thumbnails: JSONArray?): String? {
+        if (thumbnails == null || thumbnails.length() == 0) return null
+        var bestUrl: String? = null
+        var bestWidth = -1
+        for (i in 0 until thumbnails.length()) {
+            val obj = thumbnails.optJSONObject(i) ?: continue
+            val w = obj.optInt("width", 0)
+            val url = obj.optString("url")
+            if (url.isNotBlank() && w >= bestWidth) {
+                bestWidth = w
+                bestUrl = url
+            }
+        }
+        return bestUrl
+    }
+
+    private fun formatResolutionLabel(height: Int, fps: Int, rawLabel: String): String {
+        val tier = when {
+            height >= 2160 -> "2160p 4K"
+            height >= 1440 -> "1440p 2K"
+            height >= 1080 -> "1080p Full HD"
+            height >= 720 -> "720p HD"
+            height >= 480 -> "480p SD"
+            height >= 360 -> "360p"
+            else -> rawLabel
+        }
+        return if (fps >= 50) "$tier • ${fps}fps" else tier
+    }
+}

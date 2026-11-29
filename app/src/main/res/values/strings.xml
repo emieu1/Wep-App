@@ -1,0 +1,87 @@
+<resources>
+    <string name="app_name">ClipVault</string>
+    <string name="app_tagline">ดาวน์โหลดวิดีโอในเครื่อง เลือกความละเอียดได้เอง</string>
+
+    <!-- Navigation -->
+    <string name="nav_download">ดาวน์โหลด</string>
+    <string name="nav_library">คลังวิดีโอ</string>
+    <string name="nav_settings">ตั้งค่า</string>
+
+    <!-- Download Screen -->
+    <string name="url_input_label">วางลิงก์วิดีโอที่นี่</string>
+    <string name="url_input_placeholder">YouTube, TikTok หรือ Instagram…</string>
+    <string name="action_paste">วางลิงก์</string>
+    <string name="action_clear">ล้าง</string>
+    <string name="action_analyze">ตรวจสอบคุณภาพ</string>
+    <string name="action_analyzing">กำลังดึงข้อมูล…</string>
+    <string name="action_download_now">ดาวน์โหลดลงเครื่อง</string>
+    <string name="action_cancel">ยกเลิก</string>
+    <string name="action_retry">ลองใหม่</string>
+    <string name="action_close">ปิด</string>
+
+    <!-- Quality Selection -->
+    <string name="quality_section_title">เลือกความละเอียดที่ต้องการ</string>
+    <string name="tab_video">วิดีโอ (MP4)</string>
+    <string name="tab_audio">เสียงเท่านั้น</string>
+    <string name="badge_hd_mux">รวมภาพ+เสียงในเครื่อง</string>
+    <string name="badge_no_watermark">ไร้ลายน้ำ</string>
+    <string name="badge_ready">พร้อมเล่นทันที</string>
+    <string name="badge_audio_only">ไฟล์เสียง</string>
+
+    <!-- Status Messages -->
+    <string name="status_queued">รอคิวดาวน์โหลด…</string>
+    <string name="status_downloading_video">กำลังดาวน์โหลดวิดีโอ…</string>
+    <string name="status_downloading_audio">กำลังดาวน์โหลดแทร็กเสียง…</string>
+    <string name="status_muxing">กำลังรวมภาพและเสียงในเครื่อง…</string>
+    <string name="status_saving">กำลังบันทึกลงคลังเครื่อง…</string>
+    <string name="status_completed">บันทึกเรียบร้อย</string>
+    <string name="status_failed">ดาวน์โหลดไม่สำเร็จ</string>
+    <string name="status_cancelled">ยกเลิกแล้ว</string>
+
+    <!-- Active Queue -->
+    <string name="active_downloads_title">กำลังดำเนินการ</string>
+    <string name="supported_platforms_label">รองรับแพลตฟอร์ม</string>
+    <string name="tip_share_title">เคล็ดลับการใช้งานเร็ว</string>
+    <string name="tip_share_desc">กดแชร์จากแอพ YouTube, TikTok หรือ Instagram แล้วเลือก ClipVault เพื่อดึงลิงก์อัตโนมัติ</string>
+
+    <!-- Library Screen -->
+    <string name="library_title">คลังวิดีโอในเครื่อง</string>
+    <string name="library_empty_title">ยังไม่มีวิดีโอที่ดาวน์โหลด</string>
+    <string name="library_empty_subtitle">วางลิงก์จาก YouTube, TikTok หรือ Instagram เพื่อเริ่มบันทึกเก็บไว้ดูแบบออฟไลน์</string>
+    <string name="filter_all">ทั้งหมด</string>
+    <string name="filter_audio">เสียง</string>
+    <string name="action_play">เล่น</string>
+    <string name="action_share">แชร์</string>
+    <string name="action_open_external">เปิดด้วยแอพอื่น</string>
+    <string name="action_delete">ลบ</string>
+    <string name="delete_dialog_title">ลบไฟล์ออกจากเครื่อง?</string>
+    <string name="delete_dialog_message">ไฟล์วิดีโอนี้จะถูกลบออกจากคลังและพื้นที่เก็บข้อมูลในเครื่องของคุณ</string>
+    <string name="action_confirm_delete">ลบไฟล์</string>
+
+    <!-- Settings Screen -->
+    <string name="settings_title">ตั้งค่าการทำงาน</string>
+    <string name="settings_quality_title">ความละเอียดเริ่มต้น</string>
+    <string name="settings_quality_subtitle">เลือกคุณภาพที่ระบบจะไฮไลต์ให้อัตโนมัติหลังตรวจสอบลิงก์</string>
+    <string name="settings_theme_title">โหมดธีมสี</string>
+    <string name="settings_theme_dark">โหมดมืด (Obsidian Studio)</string>
+    <string name="settings_theme_light">โหมดสว่าง</string>
+    <string name="settings_autopaste_title">ตรวจจับลิงก์จากคลิปบอร์ดอัตโนมัติ</string>
+    <string name="settings_autopaste_subtitle">แสดงปุ่มวางลิงก์ด่วนเมื่อคัดลอกลิงก์วิดีโอมา</string>
+    <string name="settings_storage_title">ตำแหน่งบันทึกไฟล์</string>
+    <string name="settings_storage_video">วิดีโอ: Movies/ClipVault (แสดงในแกลเลอรีอัตโนมัติ)</string>
+    <string name="settings_storage_audio">เสียง: Music/ClipVault</string>
+    <string name="settings_engine_title">เอนจินประมวลผลในเครื่อง</string>
+    <string name="settings_engine_desc">ถอดรหัสสตรีมและรวมภาพ+เสียง (MP4 + AAC) ด้วย Android MediaMuxer ในเครื่องโดยตรง ไม่ต้องผ่านเซิร์ฟเวอร์กลาง</string>
+    <string name="settings_clear_history">ล้างรายการที่ดาวน์โหลดไม่สำเร็จ</string>
+    <string name="settings_notice_title">การใช้งานอย่างเหมาะสม</string>
+    <string name="settings_notice_desc">กรุณาดาวน์โหลดเฉพาะเนื้อหาที่คุณเป็นเจ้าของหรือได้รับอนุญาตให้เก็บไว้รับชมแบบออฟไลน์ส่วนตัวเท่านั้น</string>
+
+    <!-- Player -->
+    <string name="player_audio_playing">กำลังเล่นไฟล์เสียง</string>
+
+    <!-- Errors -->
+    <string name="error_empty_url">กรุณาวางลิงก์วิดีโอก่อนตรวจสอบ</string>
+    <string name="error_invalid_url">ไม่พบลิงก์ YouTube, TikTok หรือ Instagram ที่ถูกต้อง</string>
+    <string name="error_clipboard_empty">ไม่พบข้อความในคลิปบอร์ด</string>
+    <string name="error_no_app_to_open">ไม่พบแอพสำหรับเปิดไฟล์ประเภทนี้</string>
+</resources>

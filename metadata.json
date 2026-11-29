@@ -1,0 +1,6 @@
+{
+  "name": "ClipVault",
+  "description": "แอพดาวน์โหลดวิดีโอและเสียงจากลิงก์ YouTube, TikTok และ Instagram ได้เองในเครื่อง พร้อมเลือกความละเอียดได้และบันทึกเก็บไว้ในเครื่อง",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,256 @@
+package com.example.data.download
+
+import android.content.Context
+import com.example.data.extractor.UrlParser
+import com.example.data.local.DownloadDao
+import com.example.model.DownloadProgressState
+import com.example.model.DownloadStatus
+import com.example.model.ExtractedMedia
+import com.example.model.QualityOption
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.coroutineContext
+
+class DownloadEngine(
+    private val context: Context,
+    private val httpClient: OkHttpClient,
+    private val downloadDao: DownloadDao,
+    private val mediaStoreSaver: MediaStoreSaver
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val activeJobs = ConcurrentHashMap<Long, Job>()
+
+    private val _progressMap = MutableStateFlow<Map<Long, DownloadProgressState>>(emptyMap())
+    val progressMap: StateFlow<Map<Long, DownloadProgressState>> = _progressMap.asStateFlow()
+
+    fun enqueueDownload(
+        recordId: Long,
+        media: ExtractedMedia,
+        quality: QualityOption
+    ) {
+        val job = scope.launch {
+            val workDir = File(context.cacheDir, "clipvault_work").apply { mkdirs() }
+            val tempFiles = mutableListOf<File>()
+
+            try {
+                val safeBaseName = UrlParser.sanitizeFileName(
+                    "${media.title}_${quality.resolutionHeight.takeIf { it > 0 }?.let { "${it}p" } ?: "audio"}"
+                )
+
+                val finalSourceFile: File = if (quality.requiresMuxing && !quality.audioUrl.isNullOrBlank()) {
+                    val tempVideo = File(workDir, "video_$recordId.mp4").also { tempFiles.add(it) }
+                    val tempAudio = File(workDir, "audio_$recordId.m4a").also { tempFiles.add(it) }
+                    val tempMuxed = File(workDir, "muxed_$recordId.mp4").also { tempFiles.add(it) }
+
+                    // Phase 1: Download video stream (0.00 -> 0.70)
+                    updatePhase(recordId, DownloadStatus.DOWNLOADING_VIDEO, 0f)
+                    downloadStreamToFile(
+                        recordId = recordId,
+                        url = quality.videoUrl,
+                        headers = quality.requestHeaders,
+                        destFile = tempVideo,
+                        status = DownloadStatus.DOWNLOADING_VIDEO,
+                        progressStart = 0f,
+                        progressSpan = 0.70f
+                    )
+
+                    // Phase 2: Download audio stream (0.70 -> 0.85)
+                    updatePhase(recordId, DownloadStatus.DOWNLOADING_AUDIO, 0.70f)
+                    downloadStreamToFile(
+                        recordId = recordId,
+                        url = quality.audioUrl,
+                        headers = quality.requestHeaders,
+                        destFile = tempAudio,
+                        status = DownloadStatus.DOWNLOADING_AUDIO,
+                        progressStart = 0.70f,
+                        progressSpan = 0.15f
+                    )
+
+                    // Phase 3: Native on-device MediaMuxer merge (0.85 -> 0.96)
+                    updatePhase(recordId, DownloadStatus.MUXING, 0.85f)
+                    OnDeviceMediaMuxer.muxVideoAndAudio(
+                        videoFile = tempVideo,
+                        audioFile = tempAudio,
+                        outputFile = tempMuxed
+                    ) { muxProgress ->
+                        val overall = (0.85f + muxProgress * 0.11f).coerceIn(0.85f, 0.96f)
+                        emitProgress(
+                            DownloadProgressState(
+                                recordId = recordId,
+                                status = DownloadStatus.MUXING,
+                                progress = overall
+                            )
+                        )
+                    }
+                    tempMuxed
+                } else {
+                    val tempMedia = File(workDir, "media_$recordId.${quality.fileExtension}")
+                        .also { tempFiles.add(it) }
+                    val phase = if (quality.isAudioOnly) {
+                        DownloadStatus.DOWNLOADING_AUDIO
+                    } else {
+                        DownloadStatus.DOWNLOADING_VIDEO
+                    }
+                    updatePhase(recordId, phase, 0f)
+                    downloadStreamToFile(
+                        recordId = recordId,
+                        url = quality.videoUrl,
+                        headers = quality.requestHeaders,
+                        destFile = tempMedia,
+                        status = phase,
+                        progressStart = 0f,
+                        progressSpan = 0.95f
+                    )
+                    tempMedia
+                }
+
+                // Phase 4: Save to device MediaStore (Gallery / Music)
+                updatePhase(recordId, DownloadStatus.SAVING, 0.97f)
+                val saved = mediaStoreSaver.saveToDeviceStorage(
+                    sourceFile = finalSourceFile,
+                    desiredBaseName = safeBaseName,
+                    extension = quality.fileExtension,
+                    mimeType = quality.mimeType,
+                    isAudioOnly = quality.isAudioOnly
+                )
+
+                downloadDao.markCompleted(
+                    id = recordId,
+                    status = DownloadStatus.COMPLETED.name,
+                    savedUri = saved.uriString,
+                    fileName = saved.displayFileName,
+                    fileSizeBytes = saved.sizeBytes
+                )
+                removeProgress(recordId)
+            } catch (_: CancellationException) {
+                withContext(NonCancellable) {
+                    downloadDao.updateStatus(recordId, DownloadStatus.CANCELLED.name, "ผู้ใช้ยกเลิกการดาวน์โหลด")
+                    removeProgress(recordId)
+                }
+            } catch (e: Exception) {
+                withContext(NonCancellable) {
+                    val msg = e.message?.take(140) ?: "เกิดข้อผิดพลาดระหว่างดาวน์โหลด"
+                    downloadDao.updateStatus(recordId, DownloadStatus.FAILED.name, msg)
+                    removeProgress(recordId)
+                }
+            } finally {
+                activeJobs.remove(recordId)
+                tempFiles.forEach { file -> runCatching { if (file.exists()) file.delete() } }
+            }
+        }
+        activeJobs[recordId] = job
+    }
+
+    fun cancelDownload(recordId: Long) {
+        activeJobs[recordId]?.cancel()
+        activeJobs.remove(recordId)
+    }
+
+    private suspend fun updatePhase(recordId: Long, status: DownloadStatus, initialProgress: Float) {
+        downloadDao.updateStatus(recordId, status.name, null)
+        emitProgress(
+            DownloadProgressState(
+                recordId = recordId,
+                status = status,
+                progress = initialProgress
+            )
+        )
+    }
+
+    private suspend fun downloadStreamToFile(
+        recordId: Long,
+        url: String,
+        headers: Map<String, String>,
+        destFile: File,
+        status: DownloadStatus,
+        progressStart: Float,
+        progressSpan: Float
+    ) {
+        val reqBuilder = Request.Builder().url(url)
+        headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+        if (!headers.containsKey("User-Agent")) {
+            reqBuilder.header(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+            )
+        }
+
+        httpClient.newCall(reqBuilder.build()).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IllegalStateException("เซิร์ฟเวอร์ตอบกลับรหัส ${response.code}")
+            }
+            val body = response.body ?: throw IllegalStateException("ไม่พบข้อมูลไฟล์จากเซิร์ฟเวอร์")
+            val totalBytes = body.contentLength()
+            val buffer = ByteArray(64 * 1024)
+
+            var downloaded = 0L
+            var lastTickTime = System.currentTimeMillis()
+            var bytesSinceTick = 0L
+
+            body.byteStream().use { input ->
+                FileOutputStream(destFile).use { output ->
+                    while (true) {
+                        coroutineContext.ensureActive()
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        output.write(buffer, 0, read)
+                        downloaded += read
+                        bytesSinceTick += read
+
+                        val now = System.currentTimeMillis()
+                        val elapsedMs = now - lastTickTime
+                        if (elapsedMs >= 200L) {
+                            val speed = (bytesSinceTick * 1000L) / elapsedMs.coerceAtLeast(1L)
+                            val frac = if (totalBytes > 0L) {
+                                (downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                            } else {
+                                0.5f
+                            }
+                            emitProgress(
+                                DownloadProgressState(
+                                    recordId = recordId,
+                                    status = status,
+                                    progress = progressStart + frac * progressSpan,
+                                    bytesDownloaded = downloaded,
+                                    totalBytes = totalBytes,
+                                    speedBytesPerSec = speed
+                                )
+                            )
+                            lastTickTime = now
+                            bytesSinceTick = 0L
+                        }
+                    }
+                    output.flush()
+                }
+            }
+
+            if (downloaded == 0L) {
+                throw IllegalStateException("ไฟล์ที่ดาวน์โหลดว่างเปล่า (0 bytes)")
+            }
+        }
+    }
+
+    private fun emitProgress(state: DownloadProgressState) {
+        _progressMap.update { current -> current + (state.recordId to state) }
+    }
+
+    private fun removeProgress(recordId: Long) {
+        _progressMap.update { current -> current - recordId }
+    }
+}

@@ -1,0 +1,340 @@
+package com.example.data.extractor
+
+import com.example.model.ExtractedMedia
+import com.example.model.MediaPlatform
+import com.example.model.QualityOption
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.net.URLEncoder
+
+class TikTokExtractor(private val client: OkHttpClient) {
+
+    private val desktopUa =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+    suspend fun extract(sourceUrl: String): Result<ExtractedMedia> = withContext(Dispatchers.IO) {
+        val resolvedUrl = resolveRedirects(sourceUrl)
+
+        // Strategy 1: Direct on-device HTML rehydration JSON parsing (gives full bitrateInfo quality list!)
+        val directResult = runCatching { extractFromWebPage(resolvedUrl) }.getOrNull()
+        if (directResult != null && directResult.videoQualities.isNotEmpty()) {
+            return@withContext Result.success(directResult)
+        }
+
+        // Strategy 2: Reliable TikWM public JSON fallback for HD/SD no-watermark + MP3 audio
+        val fallbackResult = runCatching { extractFromTikWm(resolvedUrl) }.getOrNull()
+        if (fallbackResult != null && (fallbackResult.videoQualities.isNotEmpty() || fallbackResult.audioQualities.isNotEmpty())) {
+            return@withContext Result.success(fallbackResult)
+        }
+
+        Result.failure(
+            IllegalStateException("ไม่สามารถดึงข้อมูลวิดีโอจาก TikTok ได้ กรุณาตรวจสอบว่าวิดีโอเป็นสาธารณะ")
+        )
+    }
+
+    private fun resolveRedirects(url: String): String {
+        return try {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", desktopUa)
+                .build()
+            client.newCall(req).execute().use { resp ->
+                resp.request.url.toString()
+            }
+        } catch (_: Exception) {
+            url
+        }
+    }
+
+    private fun extractFromWebPage(url: String): ExtractedMedia? {
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", desktopUa)
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .header("Accept-Language", "th-TH,th;q=0.9,en-US;q=0.8")
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return null
+            val cookies = response.headers("Set-Cookie")
+                .mapNotNull { it.substringBefore(';').takeIf { pair -> pair.contains('=') } }
+                .joinToString("; ")
+            val html = response.body?.string() ?: return null
+
+            val jsonRaw = extractScriptTagJson(html, "__UNIVERSAL_DATA_FOR_REHYDRATION__")
+                ?: return null
+            val root = JSONObject(jsonRaw)
+            val defaultScope = root.optJSONObject("__DEFAULT_SCOPE__") ?: return null
+            val videoDetail = defaultScope.optJSONObject("webapp.video-detail") ?: return null
+            val itemStruct = videoDetail.optJSONObject("itemInfo")?.optJSONObject("itemStruct")
+                ?: return null
+
+            val desc = itemStruct.optString("desc").ifBlank { "TikTok Video" }
+            val authorObj = itemStruct.optJSONObject("author")
+            val author = authorObj?.optString("nickname")?.ifBlank {
+                authorObj.optString("uniqueId")
+            } ?: "TikTok Creator"
+
+            val videoObj = itemStruct.optJSONObject("video") ?: return null
+            val duration = videoObj.optLong("duration", 0L)
+            val cover = videoObj.optString("originCover").ifBlank {
+                videoObj.optString("cover")
+            }.takeIf { it.isNotBlank() }
+
+            val downloadHeaders = buildMap {
+                put("User-Agent", desktopUa)
+                put("Referer", "https://www.tiktok.com/")
+                if (cookies.isNotBlank()) put("Cookie", cookies)
+            }
+
+            val videoOptions = mutableListOf<QualityOption>()
+            val seenHeights = mutableSetOf<Int>()
+
+            // Parse bitrateInfo for multi-quality selection (e.g. 1080p, 720p, 540p)
+            val bitrateInfo = videoObj.optJSONArray("bitrateInfo")
+            if (bitrateInfo != null) {
+                for (i in 0 until bitrateInfo.length()) {
+                    val item = bitrateInfo.optJSONObject(i) ?: continue
+                    val playAddr = item.optJSONObject("PlayAddr") ?: continue
+                    val urlList = playAddr.optJSONArray("UrlList") ?: continue
+                    val streamUrl = (0 until urlList.length())
+                        .mapNotNull { urlList.optString(it).takeIf { u -> u.startsWith("http") } }
+                        .firstOrNull() ?: continue
+
+                    val gearName = item.optString("GearName")
+                    val width = playAddr.optInt("Width", videoObj.optInt("width", 576))
+                    val height = playAddr.optInt("Height", videoObj.optInt("height", 1024))
+                    val qualityTier = inferVerticalQualityTier(width, height, gearName)
+                    if (!seenHeights.add(qualityTier)) continue
+
+                    val sizeBytes = playAddr.optString("DataSize").toLongOrNull()
+                        ?: playAddr.optLong("DataSize", -1L).takeIf { it > 0 }
+                    val bitrateKbps = item.optInt("Bitrate", 0) / 1000
+
+                    videoOptions.add(
+                        QualityOption(
+                            id = "tt_direct_${qualityTier}_$i",
+                            label = qualityLabelForTier(qualityTier),
+                            resolutionHeight = qualityTier,
+                            mimeType = "video/mp4",
+                            fileExtension = "mp4",
+                            fileSizeBytes = sizeBytes,
+                            bitrateKbps = bitrateKbps.takeIf { it > 0 },
+                            videoUrl = streamUrl,
+                            isAudioOnly = false,
+                            requiresMuxing = false,
+                            badgeText = "ไร้ลายน้ำ",
+                            requestHeaders = downloadHeaders
+                        )
+                    )
+                }
+            }
+
+            if (videoOptions.isEmpty()) {
+                val playUrl = videoObj.optString("playAddr").ifBlank { videoObj.optString("downloadAddr") }
+                if (playUrl.startsWith("http")) {
+                    val tier = inferVerticalQualityTier(
+                        videoObj.optInt("width", 720),
+                        videoObj.optInt("height", 1280),
+                        ""
+                    )
+                    videoOptions.add(
+                        QualityOption(
+                            id = "tt_play_main",
+                            label = qualityLabelForTier(tier),
+                            resolutionHeight = tier,
+                            mimeType = "video/mp4",
+                            fileExtension = "mp4",
+                            videoUrl = playUrl,
+                            badgeText = "ไร้ลายน้ำ",
+                            requestHeaders = downloadHeaders
+                        )
+                    )
+                }
+            }
+
+            val audioOptions = mutableListOf<QualityOption>()
+            val musicObj = itemStruct.optJSONObject("music")
+            val musicUrl = musicObj?.optString("playUrl")
+            if (!musicUrl.isNullOrBlank() && musicUrl.startsWith("http")) {
+                audioOptions.add(
+                    QualityOption(
+                        id = "tt_music",
+                        label = "เสียงต้นฉบับ (MP3)",
+                        resolutionHeight = 0,
+                        mimeType = "audio/mpeg",
+                        fileExtension = "mp3",
+                        videoUrl = musicUrl,
+                        isAudioOnly = true,
+                        badgeText = "ไฟล์เสียง",
+                        requestHeaders = downloadHeaders
+                    )
+                )
+            }
+
+            if (videoOptions.isEmpty()) return null
+
+            return ExtractedMedia(
+                sourceUrl = url,
+                platform = MediaPlatform.TIKTOK,
+                title = desc,
+                author = author,
+                durationSeconds = duration,
+                thumbnailUrl = cover,
+                videoQualities = videoOptions.sortedByDescending { it.resolutionHeight },
+                audioQualities = audioOptions
+            )
+        }
+    }
+
+    private fun extractFromTikWm(url: String): ExtractedMedia? {
+        val encoded = URLEncoder.encode(url, "UTF-8")
+        val request = Request.Builder()
+            .url("https://www.tikwm.com/api/?url=$encoded&hd=1")
+            .header("User-Agent", desktopUa)
+            .header("Accept", "application/json")
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return null
+            val raw = response.body?.string() ?: return null
+            val root = JSONObject(raw)
+            if (root.optInt("code", -1) != 0) return null
+            val data = root.optJSONObject("data") ?: return null
+
+            val title = data.optString("title").ifBlank { "TikTok Video" }
+            val authorObj = data.optJSONObject("author")
+            val author = authorObj?.optString("nickname")?.ifBlank {
+                authorObj.optString("unique_id")
+            } ?: "TikTok Creator"
+            val duration = data.optLong("duration", 0L)
+            val cover = normalizeTikWmUrl(data.optString("origin_cover").ifBlank { data.optString("cover") })
+
+            val headers = mapOf("User-Agent" to desktopUa)
+            val videoOptions = mutableListOf<QualityOption>()
+
+            val hdPlay = normalizeTikWmUrl(data.optString("hdplay"))
+            val hdSize = data.optLong("hd_size", -1L).takeIf { it > 0 }
+            if (hdPlay != null) {
+                videoOptions.add(
+                    QualityOption(
+                        id = "tt_wm_hd",
+                        label = "1080p Full HD",
+                        resolutionHeight = 1080,
+                        mimeType = "video/mp4",
+                        fileExtension = "mp4",
+                        fileSizeBytes = hdSize,
+                        videoUrl = hdPlay,
+                        badgeText = "HD ไร้ลายน้ำ",
+                        requestHeaders = headers
+                    )
+                )
+            }
+
+            val sdPlay = normalizeTikWmUrl(data.optString("play"))
+            val sdSize = data.optLong("size", -1L).takeIf { it > 0 }
+            if (sdPlay != null && sdPlay != hdPlay) {
+                videoOptions.add(
+                    QualityOption(
+                        id = "tt_wm_sd",
+                        label = "720p HD (มาตรฐาน)",
+                        resolutionHeight = 720,
+                        mimeType = "video/mp4",
+                        fileExtension = "mp4",
+                        fileSizeBytes = sdSize,
+                        videoUrl = sdPlay,
+                        badgeText = "ไร้ลายน้ำ",
+                        requestHeaders = headers
+                    )
+                )
+            }
+
+            val wmPlay = normalizeTikWmUrl(data.optString("wmplay"))
+            val wmSize = data.optLong("wm_size", -1L).takeIf { it > 0 }
+            if (wmPlay != null) {
+                videoOptions.add(
+                    QualityOption(
+                        id = "tt_wm_orig",
+                        label = "540p (ต้นฉบับมีลายน้ำ)",
+                        resolutionHeight = 540,
+                        mimeType = "video/mp4",
+                        fileExtension = "mp4",
+                        fileSizeBytes = wmSize,
+                        videoUrl = wmPlay,
+                        badgeText = "ต้นฉบับ",
+                        requestHeaders = headers
+                    )
+                )
+            }
+
+            val audioOptions = mutableListOf<QualityOption>()
+            val musicUrl = normalizeTikWmUrl(data.optString("music"))
+            if (musicUrl != null) {
+                audioOptions.add(
+                    QualityOption(
+                        id = "tt_wm_audio",
+                        label = "เสียงต้นฉบับ (MP3)",
+                        resolutionHeight = 0,
+                        mimeType = "audio/mpeg",
+                        fileExtension = "mp3",
+                        videoUrl = musicUrl,
+                        isAudioOnly = true,
+                        badgeText = "ไฟล์เสียง",
+                        requestHeaders = headers
+                    )
+                )
+            }
+
+            return ExtractedMedia(
+                sourceUrl = url,
+                platform = MediaPlatform.TIKTOK,
+                title = title,
+                author = author,
+                durationSeconds = duration,
+                thumbnailUrl = cover,
+                videoQualities = videoOptions,
+                audioQualities = audioOptions
+            )
+        }
+    }
+
+    private fun normalizeTikWmUrl(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        return when {
+            raw.startsWith("http://") || raw.startsWith("https://") -> raw
+            raw.startsWith("/") -> "https://www.tikwm.com$raw"
+            else -> null
+        }
+    }
+
+    private fun extractScriptTagJson(html: String, scriptId: String): String? {
+        val idMarker = "id=\"$scriptId\""
+        val idIndex = html.indexOf(idMarker)
+        if (idIndex == -1) return null
+        val contentStart = html.indexOf('>', idIndex)
+        if (contentStart == -1) return null
+        val contentEnd = html.indexOf("</script>", contentStart)
+        if (contentEnd == -1) return null
+        return html.substring(contentStart + 1, contentEnd).trim()
+    }
+
+    private fun inferVerticalQualityTier(width: Int, height: Int, gearName: String): Int {
+        val shortEdge = minOf(width, height)
+        return when {
+            gearName.contains("1080") || shortEdge >= 1000 -> 1080
+            gearName.contains("720") || shortEdge >= 700 -> 720
+            gearName.contains("540") || shortEdge >= 500 -> 540
+            else -> 480
+        }
+    }
+
+    private fun qualityLabelForTier(tier: Int): String = when {
+        tier >= 1080 -> "1080p Full HD"
+        tier >= 720 -> "720p HD"
+        tier >= 540 -> "540p ประหยัดพื้นที่"
+        else -> "${tier}p"
+    }
+}
