@@ -10,10 +10,16 @@ import okhttp3.Request
 import org.json.JSONObject
 import java.net.URLEncoder
 
-class TikTokExtractor(private val client: OkHttpClient) {
+class TikTokExtractor(
+    private val client: OkHttpClient,
+    private val webViewExtractor: WebViewMediaExtractor? = null
+) {
 
     private val desktopUa =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36"
+
+    private val mobileUa =
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36"
 
     suspend fun extract(sourceUrl: String): Result<ExtractedMedia> = withContext(Dispatchers.IO) {
         val resolvedUrl = resolveRedirects(sourceUrl)
@@ -24,10 +30,24 @@ class TikTokExtractor(private val client: OkHttpClient) {
             return@withContext Result.success(directResult)
         }
 
-        // Strategy 2: Reliable TikWM public JSON fallback for HD/SD no-watermark + MP3 audio
-        val fallbackResult = runCatching { extractFromTikWm(resolvedUrl) }.getOrNull()
-        if (fallbackResult != null && (fallbackResult.videoQualities.isNotEmpty() || fallbackResult.audioQualities.isNotEmpty())) {
-            return@withContext Result.success(fallbackResult)
+        // Strategy 2: Reliable TikWM POST JSON fallback for HD/SD no-watermark + MP3 audio
+        val postFallback = runCatching { extractFromTikWmPost(resolvedUrl) }.getOrNull()
+        if (postFallback != null && (postFallback.videoQualities.isNotEmpty() || postFallback.audioQualities.isNotEmpty())) {
+            return@withContext Result.success(postFallback)
+        }
+
+        // Strategy 3: TikWM GET fallback
+        val getFallback = runCatching { extractFromTikWm(resolvedUrl) }.getOrNull()
+        if (getFallback != null && (getFallback.videoQualities.isNotEmpty() || getFallback.audioQualities.isNotEmpty())) {
+            return@withContext Result.success(getFallback)
+        }
+
+        // Strategy 4: On-device WebView fallback (solves JS/CAPTCHA challenges with real cookies)
+        if (webViewExtractor != null) {
+            val wvResult = runCatching { webViewExtractor.extractTikTok(sourceUrl, resolvedUrl) }.getOrNull()
+            if (wvResult != null && (wvResult.videoQualities.isNotEmpty() || wvResult.audioQualities.isNotEmpty())) {
+                return@withContext Result.success(wvResult)
+            }
         }
 
         Result.failure(
@@ -190,6 +210,27 @@ class TikTokExtractor(private val client: OkHttpClient) {
         }
     }
 
+    private fun extractFromTikWmPost(url: String): ExtractedMedia? {
+        val formBody = okhttp3.FormBody.Builder()
+            .add("url", url)
+            .add("hd", "1")
+            .build()
+        val request = Request.Builder()
+            .url("https://www.tikwm.com/api/")
+            .post(formBody)
+            .header("User-Agent", mobileUa)
+            .header("Accept", "application/json")
+            .header("Origin", "https://www.tikwm.com")
+            .header("Referer", "https://www.tikwm.com/")
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return null
+            val raw = response.body?.string() ?: return null
+            return parseTikWmResponse(url, raw)
+        }
+    }
+
     private fun extractFromTikWm(url: String): ExtractedMedia? {
         val encoded = URLEncoder.encode(url, "UTF-8")
         val request = Request.Builder()
@@ -201,9 +242,14 @@ class TikTokExtractor(private val client: OkHttpClient) {
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return null
             val raw = response.body?.string() ?: return null
-            val root = JSONObject(raw)
-            if (root.optInt("code", -1) != 0) return null
-            val data = root.optJSONObject("data") ?: return null
+            return parseTikWmResponse(url, raw)
+        }
+    }
+
+    private fun parseTikWmResponse(url: String, raw: String): ExtractedMedia? {
+        val root = JSONObject(raw)
+        if (root.optInt("code", -1) != 0) return null
+        val data = root.optJSONObject("data") ?: return null
 
             val title = data.optString("title").ifBlank { "TikTok Video" }
             val authorObj = data.optJSONObject("author")
@@ -298,7 +344,6 @@ class TikTokExtractor(private val client: OkHttpClient) {
                 videoQualities = videoOptions,
                 audioQualities = audioOptions
             )
-        }
     }
 
     private fun normalizeTikWmUrl(raw: String?): String? {

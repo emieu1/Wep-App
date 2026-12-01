@@ -1,5 +1,6 @@
 package com.example.data.extractor
 
+import android.content.Context
 import com.example.model.ExtractedMedia
 import com.example.model.MediaPlatform
 import com.example.model.QualityOption
@@ -9,7 +10,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
 
-class MediaExtractorOrchestrator {
+class MediaExtractorOrchestrator(context: Context? = null) {
 
     val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
@@ -19,9 +20,10 @@ class MediaExtractorOrchestrator {
         .followSslRedirects(true)
         .build()
 
-    private val youTubeExtractor = YouTubeExtractor(httpClient)
-    private val tikTokExtractor = TikTokExtractor(httpClient)
-    private val instagramExtractor = InstagramExtractor(httpClient)
+    private val webViewExtractor = context?.applicationContext?.let { WebViewMediaExtractor(it) }
+    private val youTubeExtractor = YouTubeExtractor(httpClient, webViewExtractor)
+    private val tikTokExtractor = TikTokExtractor(httpClient, webViewExtractor)
+    private val instagramExtractor = InstagramExtractor(httpClient, webViewExtractor)
 
     suspend fun extract(rawInput: String): Result<ExtractedMedia> {
         val url = UrlParser.extractFirstUrl(rawInput)

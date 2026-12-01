@@ -12,7 +12,10 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 
-class YouTubeExtractor(private val client: OkHttpClient) {
+class YouTubeExtractor(
+    private val client: OkHttpClient,
+    private val webViewExtractor: WebViewMediaExtractor? = null
+) {
 
     private data class InnerTubeClientProfile(
         val name: String,
@@ -28,9 +31,9 @@ class YouTubeExtractor(private val client: OkHttpClient) {
         InnerTubeClientProfile(
             name = "ANDROID_VR",
             clientName = "ANDROID_VR",
-            clientVersion = "1.60.19",
+            clientVersion = "1.62.27",
             clientHeaderId = "28",
-            userAgent = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            userAgent = "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
             extraClientFields = mapOf(
                 "deviceMake" to "Oculus",
                 "deviceModel" to "Quest 3",
@@ -57,16 +60,30 @@ class YouTubeExtractor(private val client: OkHttpClient) {
             )
         ),
         InnerTubeClientProfile(
-            name = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-            clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-            clientVersion = "2.0",
-            clientHeaderId = "85",
-            userAgent = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
+            name = "ANDROID",
+            clientName = "ANDROID",
+            clientVersion = "20.10.38",
+            clientHeaderId = "3",
+            userAgent = "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip",
+            extraClientFields = mapOf(
+                "androidSdkVersion" to 34,
+                "osName" to "Android",
+                "osVersion" to "14",
+                "hl" to "th",
+                "gl" to "TH"
+            )
+        ),
+        InnerTubeClientProfile(
+            name = "WEB_EMBEDDED_PLAYER",
+            clientName = "WEB_EMBEDDED_PLAYER",
+            clientVersion = "1.20250310.01.00",
+            clientHeaderId = "56",
+            userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36",
             extraClientFields = mapOf(
                 "hl" to "th",
                 "gl" to "TH"
             ),
-            thirdPartyEmbedUrl = "https://www.youtube.com"
+            thirdPartyEmbedUrl = "https://www.youtube.com/"
         )
     )
 
@@ -75,10 +92,11 @@ class YouTubeExtractor(private val client: OkHttpClient) {
             ?: return@withContext Result.failure(IllegalArgumentException("ไม่พบรหัสวิดีโอ YouTube ในลิงก์นี้"))
 
         var lastError: String? = null
+        val visitorData = runCatching { fetchVisitorData() }.getOrNull()
 
         for (profile in profiles) {
             try {
-                val json = fetchPlayerJson(videoId, profile) ?: continue
+                val json = fetchPlayerJson(videoId, profile, visitorData) ?: continue
                 val playability = json.optJSONObject("playabilityStatus")
                 val status = playability?.optString("status").orEmpty()
                 if (status != "OK") {
@@ -95,7 +113,7 @@ class YouTubeExtractor(private val client: OkHttpClient) {
             }
         }
 
-        // Fallback: parse watch HTML page ytInitialPlayerResponse
+        // Fallback 1: parse watch HTML page ytInitialPlayerResponse
         try {
             val htmlParsed = extractFromWatchHtml(sourceUrl, videoId)
             if (htmlParsed != null && (htmlParsed.videoQualities.isNotEmpty() || htmlParsed.audioQualities.isNotEmpty())) {
@@ -103,6 +121,14 @@ class YouTubeExtractor(private val client: OkHttpClient) {
             }
         } catch (e: Exception) {
             lastError = e.message
+        }
+
+        // Fallback 2: On-device WebView (executes YouTube JS, solves BotGuard/signatureCipher/n-param)
+        if (webViewExtractor != null) {
+            val wvParsed = runCatching { webViewExtractor.extractYouTube(sourceUrl, videoId) }.getOrNull()
+            if (wvParsed != null && (wvParsed.videoQualities.isNotEmpty() || wvParsed.audioQualities.isNotEmpty())) {
+                return@withContext Result.success(wvParsed)
+            }
         }
 
         Result.failure(
@@ -113,10 +139,41 @@ class YouTubeExtractor(private val client: OkHttpClient) {
         )
     }
 
-    private fun fetchPlayerJson(videoId: String, profile: InnerTubeClientProfile): JSONObject? {
+    private fun fetchVisitorData(): String? {
+        val bodyJson = JSONObject().put(
+            "context",
+            JSONObject().put(
+                "client",
+                JSONObject()
+                    .put("clientName", "ANDROID_VR")
+                    .put("clientVersion", "1.62.27")
+            )
+        )
+        val request = Request.Builder()
+            .url("https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false")
+            .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .header("User-Agent", profiles.first().userAgent)
+            .header("Content-Type", "application/json")
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return null
+            val raw = response.body?.string() ?: return null
+            return JSONObject(raw)
+                .optJSONObject("responseContext")
+                ?.optString("visitorData")
+                ?.takeIf { it.isNotBlank() }
+        }
+    }
+
+    private fun fetchPlayerJson(
+        videoId: String,
+        profile: InnerTubeClientProfile,
+        visitorData: String?
+    ): JSONObject? {
         val clientObj = JSONObject().apply {
             put("clientName", profile.clientName)
             put("clientVersion", profile.clientVersion)
+            if (!visitorData.isNullOrBlank()) put("visitorData", visitorData)
             profile.extraClientFields.forEach { (k, v) -> put(k, v) }
         }
         val contextObj = JSONObject().apply {
@@ -138,6 +195,7 @@ class YouTubeExtractor(private val client: OkHttpClient) {
             .header("User-Agent", profile.userAgent)
             .header("X-YouTube-Client-Name", profile.clientHeaderId)
             .header("X-YouTube-Client-Version", profile.clientVersion)
+            .apply { if (!visitorData.isNullOrBlank()) header("X-Goog-Visitor-Id", visitorData) }
             .header("Origin", "https://www.youtube.com")
             .header("Content-Type", "application/json")
             .build()
@@ -325,9 +383,9 @@ class YouTubeExtractor(private val client: OkHttpClient) {
                 val fmt = adaptiveFormats.optJSONObject(i) ?: continue
                 val url = fmt.optString("url").takeIf { it.isNotBlank() } ?: continue
                 val mime = fmt.optString("mimeType")
-                // Prefer AVC1/H.264 in MP4 container so Android MediaMuxer outputs universally playable MP4
+                // Require AVC1/H.264 in MP4 container so Android MediaMuxer outputs universally playable MP4
                 val isMp4H264 = mime.contains("video/mp4", ignoreCase = true) &&
-                    (mime.contains("avc1", ignoreCase = true) || !mime.contains("av01", ignoreCase = true))
+                    mime.contains("avc1", ignoreCase = true)
                 if (isMp4H264 && fmt.optInt("height", 0) >= 240) {
                     adaptiveCandidates.add(fmt)
                 }

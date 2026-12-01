@@ -16,7 +16,7 @@ class DownloadRepository(context: Context) {
     private val appContext = context.applicationContext
     private val database = AppDatabase.getInstance(appContext)
     private val downloadDao = database.downloadDao()
-    private val extractorOrchestrator = MediaExtractorOrchestrator()
+    private val extractorOrchestrator = MediaExtractorOrchestrator(appContext)
     val mediaStoreSaver = MediaStoreSaver(appContext)
     private val downloadEngine = DownloadEngine(
         context = appContext,

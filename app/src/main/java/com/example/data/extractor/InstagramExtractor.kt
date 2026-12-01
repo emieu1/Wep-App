@@ -11,10 +11,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 
-class InstagramExtractor(private val client: OkHttpClient) {
+class InstagramExtractor(
+    private val client: OkHttpClient,
+    private val webViewExtractor: WebViewMediaExtractor? = null
+) {
 
     private val mobileUa =
-        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36"
 
     suspend fun extract(sourceUrl: String): Result<ExtractedMedia> = withContext(Dispatchers.IO) {
         val shortcode = UrlParser.extractInstagramShortcode(sourceUrl)
@@ -22,16 +25,24 @@ class InstagramExtractor(private val client: OkHttpClient) {
                 IllegalArgumentException("ไม่พบรหัสโพสต์หรือ Reels ของ Instagram ในลิงก์นี้")
             )
 
-        // Strategy 1: Instagram public GraphQL web query (returns video_versions with multiple qualities!)
+        // Strategy 1: Instagram public GraphQL POST query
         val graphqlResult = runCatching { extractFromGraphQl(sourceUrl, shortcode) }.getOrNull()
         if (graphqlResult != null && graphqlResult.videoQualities.isNotEmpty()) {
             return@withContext Result.success(graphqlResult)
         }
 
-        // Strategy 2: Instagram captioned embed page (works on public posts & reels without login)
+        // Strategy 2: Instagram captioned embed page HTML parsing
         val embedResult = runCatching { extractFromEmbedPage(sourceUrl, shortcode) }.getOrNull()
         if (embedResult != null && embedResult.videoQualities.isNotEmpty()) {
             return@withContext Result.success(embedResult)
+        }
+
+        // Strategy 3: On-device WebView (executes Instagram embed/reel JS & captures MP4 stream)
+        if (webViewExtractor != null) {
+            val wvResult = runCatching { webViewExtractor.extractInstagram(sourceUrl, shortcode) }.getOrNull()
+            if (wvResult != null && wvResult.videoQualities.isNotEmpty()) {
+                return@withContext Result.success(wvResult)
+            }
         }
 
         Result.failure(
@@ -41,13 +52,18 @@ class InstagramExtractor(private val client: OkHttpClient) {
 
     private fun extractFromGraphQl(sourceUrl: String, shortcode: String): ExtractedMedia? {
         val variables = URLEncoder.encode("""{"shortcode":"$shortcode"}""", "UTF-8")
-        val url = "https://www.instagram.com/graphql/query/?doc_id=10015901848480474&variables=$variables"
+        val url = "https://www.instagram.com/api/graphql?variables=$variables&doc_id=10015901848480474&lsd=AVqbxe3J_YA"
 
         val request = Request.Builder()
             .url(url)
+            .post(okhttp3.RequestBody.Companion.create(null, ByteArray(0)))
             .header("User-Agent", mobileUa)
+            .header("Content-Type", "application/x-www-form-urlencoded")
             .header("X-IG-App-ID", "936619743392459")
-            .header("X-Requested-With", "XMLHttpRequest")
+            .header("X-FB-LSD", "AVqbxe3J_YA")
+            .header("X-ASBD-ID", "129477")
+            .header("Sec-Fetch-Site", "same-origin")
+            .header("Origin", "https://www.instagram.com")
             .header("Referer", "https://www.instagram.com/reel/$shortcode/")
             .header("Accept", "*/*")
             .build()
