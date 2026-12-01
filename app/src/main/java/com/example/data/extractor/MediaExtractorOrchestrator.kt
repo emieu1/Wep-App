@@ -24,18 +24,22 @@ class MediaExtractorOrchestrator(context: Context? = null) {
     private val youTubeExtractor = YouTubeExtractor(httpClient, webViewExtractor)
     private val tikTokExtractor = TikTokExtractor(httpClient, webViewExtractor)
     private val instagramExtractor = InstagramExtractor(httpClient, webViewExtractor)
+    private val twitterExtractor = TwitterExtractor(httpClient)
+    private val facebookExtractor = FacebookExtractor(httpClient, webViewExtractor)
 
     suspend fun extract(rawInput: String): Result<ExtractedMedia> {
         val url = UrlParser.extractFirstUrl(rawInput)
-            ?: return Result.failure(IllegalArgumentException("ไม่พบลิงก์ที่ถูกต้อง กรุณาวางลิงก์จาก YouTube, TikTok หรือ Instagram"))
+            ?: return Result.failure(IllegalArgumentException("ไม่พบลิงก์ที่ถูกต้อง กรุณาวางลิงก์จาก YouTube, TikTok, Instagram, X หรือ Facebook"))
 
         val platform = UrlParser.detectPlatform(url)
-            ?: return Result.failure(IllegalArgumentException("รองรับเฉพาะลิงก์ YouTube, TikTok, Instagram หรือไฟล์วิดีโอโดยตรง"))
+            ?: return Result.failure(IllegalArgumentException("รองรับ YouTube, TikTok, Instagram, X (Twitter), Facebook หรือไฟล์วิดีโอโดยตรง"))
 
         return when (platform) {
             MediaPlatform.YOUTUBE -> youTubeExtractor.extract(url)
             MediaPlatform.TIKTOK -> tikTokExtractor.extract(url)
             MediaPlatform.INSTAGRAM -> instagramExtractor.extract(url)
+            MediaPlatform.TWITTER -> twitterExtractor.extract(url)
+            MediaPlatform.FACEBOOK -> facebookExtractor.extract(url)
             MediaPlatform.DIRECT -> extractDirectLink(url)
         }
     }

@@ -16,6 +16,11 @@ object UrlParser {
         RegexOption.IGNORE_CASE
     )
 
+    private val TWITTER_STATUS_REGEX = Regex(
+        """(?:twitter\.com|x\.com|fxtwitter\.com|vxtwitter\.com|fixupx\.com)/(?:[^/]+/)?status(?:es)?/(\d+)""",
+        RegexOption.IGNORE_CASE
+    )
+
     fun extractFirstUrl(rawText: String): String? {
         val trimmed = rawText.trim()
         if (trimmed.isEmpty()) return null
@@ -34,6 +39,10 @@ object UrlParser {
             host.contains("youtube.com") || host.contains("youtu.be") -> MediaPlatform.YOUTUBE
             host.contains("tiktok.com") -> MediaPlatform.TIKTOK
             host.contains("instagram.com") || host.contains("instagr.am") -> MediaPlatform.INSTAGRAM
+            host.contains("x.com") || host.contains("twitter.com") ||
+                host.contains("fxtwitter.com") || host.contains("vxtwitter.com") ||
+                host.contains("fixupx.com") || host == "t.co" -> MediaPlatform.TWITTER
+            host.contains("facebook.com") || host.contains("fb.watch") || host.contains("fb.com") -> MediaPlatform.FACEBOOK
             isDirectMediaUrl(url) -> MediaPlatform.DIRECT
             else -> null
         }
@@ -58,6 +67,10 @@ object UrlParser {
 
     fun extractInstagramShortcode(url: String): String? {
         return IG_SHORTCODE_REGEX.find(url)?.groupValues?.getOrNull(1)
+    }
+
+    fun extractTwitterStatusId(url: String): String? {
+        return TWITTER_STATUS_REGEX.find(url)?.groupValues?.getOrNull(1)
     }
 
     fun sanitizeFileName(raw: String, fallback: String = "ClipVault_Video"): String {

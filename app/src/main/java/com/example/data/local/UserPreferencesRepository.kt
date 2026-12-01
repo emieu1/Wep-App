@@ -13,7 +13,8 @@ private val Context.dataStore by preferencesDataStore(name = "clipvault_settings
 data class UserPreferences(
     val preferredQualityHeight: Int = 1080,
     val isDarkTheme: Boolean = true,
-    val autoDetectClipboard: Boolean = true
+    val autoDetectClipboard: Boolean = true,
+    val autoDownloadOnShare: Boolean = false
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -22,13 +23,15 @@ class UserPreferencesRepository(private val context: Context) {
         val PREFERRED_QUALITY = intPreferencesKey("preferred_quality_height")
         val IS_DARK_THEME = booleanPreferencesKey("is_dark_theme")
         val AUTO_DETECT_CLIPBOARD = booleanPreferencesKey("auto_detect_clipboard")
+        val AUTO_DOWNLOAD_ON_SHARE = booleanPreferencesKey("auto_download_on_share")
     }
 
     val preferences: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
         UserPreferences(
             preferredQualityHeight = prefs[Keys.PREFERRED_QUALITY] ?: 1080,
             isDarkTheme = prefs[Keys.IS_DARK_THEME] ?: true,
-            autoDetectClipboard = prefs[Keys.AUTO_DETECT_CLIPBOARD] ?: true
+            autoDetectClipboard = prefs[Keys.AUTO_DETECT_CLIPBOARD] ?: true,
+            autoDownloadOnShare = prefs[Keys.AUTO_DOWNLOAD_ON_SHARE] ?: false
         )
     }
 
@@ -42,5 +45,9 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setAutoDetectClipboard(enabled: Boolean) {
         context.dataStore.edit { it[Keys.AUTO_DETECT_CLIPBOARD] = enabled }
+    }
+
+    suspend fun setAutoDownloadOnShare(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_DOWNLOAD_ON_SHARE] = enabled }
     }
 }

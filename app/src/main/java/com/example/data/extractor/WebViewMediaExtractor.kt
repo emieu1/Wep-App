@@ -157,6 +157,121 @@ class WebViewMediaExtractor(private val context: Context) {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
+    suspend fun extractFacebook(sourceUrl: String, resolvedUrl: String): ExtractedMedia? {
+        val result = runWebViewSession(timeoutMs = 15_000L) { webView, state ->
+            webView.settings.userAgentString = mobileUa
+            webView.webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(
+                    view: WebView?,
+                    request: WebResourceRequest?
+                ): WebResourceResponse? {
+                    val reqUrl = request?.url?.toString() ?: return null
+                    val lower = reqUrl.lowercase()
+                    if (lower.contains("fbcdn.net") && (lower.contains(".mp4") || lower.contains("video"))) {
+                        state.capturedVideoUrls.add(reqUrl)
+                    }
+                    return super.shouldInterceptRequest(view, request)
+                }
+            }
+            webView.loadUrl(resolvedUrl)
+
+            for (attempt in 0 until 20) {
+                delay(600L)
+                val jsResult = evalJs(
+                    webView,
+                    """
+                    (function() {
+                        var vids = Array.from(document.querySelectorAll('video'))
+                            .map(v => v.currentSrc || v.src || '')
+                            .filter(u => u && u.startsWith('http'));
+                        var imgs = Array.from(document.querySelectorAll('img'))
+                            .map(im => im.src || '')
+                            .filter(u => u && u.startsWith('http') && u.indexOf('fbcdn.net') !== -1 && u.indexOf('rsrc.php') === -1);
+                        var titleEl = document.querySelector('meta[property="og:title"]');
+                        var imgEl = document.querySelector('meta[property="og:image"]');
+                        return JSON.stringify({
+                            videos: vids,
+                            images: imgs,
+                            title: titleEl ? titleEl.content : (document.title || 'Facebook Video'),
+                            thumb: imgEl ? imgEl.content : (imgs[0] || '')
+                        });
+                    })();
+                    """.trimIndent()
+                )
+                if (jsResult != null) {
+                    val obj = runCatching { JSONObject(jsResult) }.getOrNull()
+                    val vids = obj?.optJSONArray("videos")
+                    if (vids != null) {
+                        for (i in 0 until vids.length()) {
+                            val v = vids.optString(i)
+                            if (v.startsWith("http")) state.capturedVideoUrls.add(v)
+                        }
+                    }
+                    val imgs = obj?.optJSONArray("images")
+                    if (imgs != null) {
+                        for (i in 0 until imgs.length()) {
+                            val im = imgs.optString(i)
+                            if (im.startsWith("http")) state.capturedImageUrls.add(im)
+                        }
+                    }
+                    val t = obj?.optString("title").orEmpty()
+                    if (t.isNotBlank() && !t.equals("Facebook", true)) state.title = t
+                    val th = obj?.optString("thumb").orEmpty()
+                    if (th.startsWith("http")) state.thumb = th
+                }
+                if (state.capturedVideoUrls.isNotEmpty()) break
+                if (attempt >= 10 && state.capturedImageUrls.isNotEmpty()) break
+            }
+        }
+
+        val videoUrls = result.capturedVideoUrls.distinct()
+        val imageUrls = result.capturedImageUrls.distinct().take(10)
+        if (videoUrls.isEmpty() && imageUrls.isEmpty()) return null
+
+        val cookies = runCatching { CookieManager.getInstance().getCookie(resolvedUrl) }.getOrNull()
+        val headers = buildMap {
+            put("User-Agent", mobileUa)
+            put("Referer", "https://www.facebook.com/")
+            if (!cookies.isNullOrBlank()) put("Cookie", cookies)
+        }
+        val videoOptions = videoUrls.mapIndexed { idx, vUrl ->
+            QualityOption(
+                id = "fb_wv_$idx",
+                label = if (idx == 0) "HD ต้นฉบับ (MP4)" else "สตรีมสำรอง #${idx + 1}",
+                resolutionHeight = if (idx == 0) 720 else 480,
+                mimeType = "video/mp4",
+                fileExtension = "mp4",
+                videoUrl = vUrl,
+                badgeText = "พร้อมเล่นทันที",
+                requestHeaders = headers
+            )
+        }
+        val imageOptions = imageUrls.mapIndexed { idx, imgUrl ->
+            QualityOption(
+                id = "fb_wv_img_$idx",
+                label = if (imageUrls.size == 1) "รูปภาพต้นฉบับ" else "รูปที่ ${idx + 1}",
+                resolutionHeight = 1080,
+                mimeType = "image/jpeg",
+                fileExtension = "jpg",
+                videoUrl = imgUrl,
+                isImage = true,
+                badgeText = "ภาพต้นฉบับ",
+                requestHeaders = headers
+            )
+        }
+        return ExtractedMedia(
+            sourceUrl = sourceUrl,
+            platform = MediaPlatform.FACEBOOK,
+            title = result.title?.takeIf { it.isNotBlank() } ?: "Facebook Video",
+            author = "Facebook",
+            thumbnailUrl = result.thumb ?: imageUrls.firstOrNull(),
+            videoQualities = videoOptions,
+            audioQualities = emptyList(),
+            imageQualities = imageOptions
+        )
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
     suspend fun extractTikTok(sourceUrl: String, resolvedUrl: String): ExtractedMedia? {
         val result = runWebViewSession(timeoutMs = 15_000L) { webView, state ->
             webView.settings.userAgentString = mobileUa

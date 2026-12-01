@@ -76,6 +76,15 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            if (androidx.core.content.ContextCompat.checkSelfPermission(
+                    this,
+                    android.Manifest.permission.POST_NOTIFICATIONS
+                ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1001)
+            }
+        }
         handleShareIntent(intent)
 
         setContent {
@@ -271,6 +280,12 @@ private fun ClipVaultApp(
                             LibraryScreen(
                                 uiState = uiState,
                                 onSelectFilter = viewModel::selectLibraryFilter,
+                                onSearchQueryChange = viewModel::onLibrarySearchChange,
+                                onToggleSelect = viewModel::toggleLibrarySelection,
+                                onSelectAll = viewModel::selectAllLibraryItems,
+                                onClearSelection = viewModel::clearLibrarySelection,
+                                onShareSelected = viewModel::shareSelectedLibraryItems,
+                                onDeleteSelected = viewModel::deleteSelectedLibraryItems,
                                 onPlayClick = viewModel::openInAppPlayer,
                                 onShareClick = viewModel::shareRecord,
                                 onOpenExternalClick = viewModel::openRecordExternally,
@@ -285,6 +300,7 @@ private fun ClipVaultApp(
                                 onSelectPreferredQuality = viewModel::setPreferredQuality,
                                 onToggleDarkTheme = viewModel::setDarkTheme,
                                 onToggleAutoDetectClipboard = viewModel::setAutoDetectClipboard,
+                                onToggleAutoDownloadOnShare = viewModel::setAutoDownloadOnShare,
                                 onClearFailedHistory = viewModel::clearFailedHistory,
                                 onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
                                 onDownloadUpdate = viewModel::downloadAndInstallUpdate

@@ -4,8 +4,10 @@ import android.net.Uri
 import android.widget.MediaController
 import android.widget.VideoView
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,23 +26,31 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,11 +72,24 @@ fun InAppMediaPlayerDialog(
     onShare: () -> Unit,
     onOpenExternal: () -> Unit
 ) {
-    val context = LocalContext.current
     val mediaUri = remember(record.savedUri) {
         record.savedUri?.let { Uri.parse(it) }
     }
     var videoViewRef: VideoView? = remember { null }
+    var isFullscreen by remember { mutableStateOf(record.isImage) }
+
+    // Pinch-to-Zoom & Pan state for Pro Image Viewer
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    val transformState = rememberTransformableState { zoomChange, offsetChange, _ ->
+        val newScale = (scale * zoomChange).coerceIn(1f, 4.5f)
+        scale = newScale
+        offset = if (newScale > 1.02f) {
+            offset + offsetChange
+        } else {
+            Offset.Zero
+        }
+    }
 
     DisposableEffect(record.id) {
         onDispose {
@@ -82,12 +105,18 @@ fun InAppMediaPlayerDialog(
 
         Surface(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
+                .then(
+                    if (isFullscreen) {
+                        Modifier.fillMaxSize()
+                    } else {
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp)
+                    }
+                )
                 .testTag("in_app_player_dialog"),
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            shape = if (isFullscreen) RoundedCornerShape(0.dp) else RoundedCornerShape(26.dp),
+            color = if (isFullscreen) Color.Black else MaterialTheme.colorScheme.surface
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 // Top bar
@@ -99,34 +128,94 @@ fun InAppMediaPlayerDialog(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     PlatformPill(platform = record.platformEnum)
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("close_player_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = stringResource(R.string.action_close)
-                        )
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (!record.isAudioOnly) {
+                            IconButton(
+                                onClick = { isFullscreen = !isFullscreen },
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
+                                    contentDescription = "เต็มจอ",
+                                    tint = if (isFullscreen) Color.White else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .testTag("close_player_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = stringResource(R.string.action_close),
+                                tint = if (isFullscreen) Color.White else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                     }
                 }
 
-                // Native Video/Audio Playback or Image Preview Surface
+                // Pro Media Surface (Pinch-to-Zoom Image or Fullscreen Video)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aspectRatio(if (record.isImage) 4f / 5f else 16f / 9f)
-                        .background(Color.Black),
+                        .then(
+                            if (isFullscreen) {
+                                Modifier.weight(1f)
+                            } else {
+                                Modifier.aspectRatio(if (record.isImage) 4f / 5f else 16f / 9f)
+                            }
+                        )
+                        .background(Color.Black)
+                        .clipToBounds(),
                     contentAlignment = Alignment.Center
                 ) {
                     if (record.isImage) {
                         AsyncImage(
                             model = mediaUri ?: record.thumbnailUrl,
                             contentDescription = record.title,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .transformable(state = transformState)
+                                .pointerInput(Unit) {
+                                    detectTapGestures(
+                                        onDoubleTap = {
+                                            if (scale > 1.2f) {
+                                                scale = 1f
+                                                offset = Offset.Zero
+                                            } else {
+                                                scale = 2.5f
+                                            }
+                                        }
+                                    )
+                                }
+                                .graphicsLayer(
+                                    scaleX = scale,
+                                    scaleY = scale,
+                                    translationX = offset.x,
+                                    translationY = offset.y
+                                ),
                             contentScale = ContentScale.Fit
                         )
+
+                        if (scale <= 1.05f) {
+                            Surface(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 12.dp),
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.55f)
+                            ) {
+                                Text(
+                                    text = "จีบ 2 นิ้วหรือแตะ 2 ครั้งเพื่อซูม",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.8f),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
                     } else if (mediaUri != null) {
                         AndroidView(
                             modifier = Modifier.fillMaxSize(),
@@ -192,6 +281,7 @@ fun InAppMediaPlayerDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .background(if (isFullscreen) Color(0xFF0E0E11) else MaterialTheme.colorScheme.surface)
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -199,14 +289,14 @@ fun InAppMediaPlayerDialog(
                         Text(
                             text = record.title,
                             style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = if (isFullscreen) Color.White else MaterialTheme.colorScheme.onSurface,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = "${record.qualityLabel} • ${formatFileSize(record.fileSizeBytes)}",
                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = DisplayFontFamily),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (isFullscreen) Color(0xFF8E8E93) else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
 
@@ -218,9 +308,9 @@ fun InAppMediaPlayerDialog(
                             onClick = onShare,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .height(46.dp)
                                 .testTag("player_share_button"),
-                            shape = RoundedCornerShape(14.dp)
+                            shape = CircleShape
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Share,
@@ -231,13 +321,13 @@ fun InAppMediaPlayerDialog(
                             Text(stringResource(R.string.action_share))
                         }
 
-                        OutlinedButton(
+                        FilledTonalButton(
                             onClick = onOpenExternal,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .height(46.dp)
                                 .testTag("player_open_external_button"),
-                            shape = RoundedCornerShape(14.dp)
+                            shape = CircleShape
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.OpenInNew,

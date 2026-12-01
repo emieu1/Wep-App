@@ -1,8 +1,11 @@
 package com.example.ui.screens
 
 import android.net.Uri
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,19 +27,27 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +76,12 @@ import com.example.ui.theme.DisplayFontFamily
 fun LibraryScreen(
     uiState: ClipVaultUiState,
     onSelectFilter: (LibraryFilter) -> Unit,
+    onSearchQueryChange: (String) -> Unit = {},
+    onToggleSelect: (Long) -> Unit = {},
+    onSelectAll: () -> Unit = {},
+    onClearSelection: () -> Unit = {},
+    onShareSelected: () -> Unit = {},
+    onDeleteSelected: () -> Unit = {},
     onPlayClick: (DownloadRecordEntity) -> Unit,
     onShareClick: (DownloadRecordEntity) -> Unit,
     onOpenExternalClick: (DownloadRecordEntity) -> Unit,
@@ -73,6 +90,7 @@ fun LibraryScreen(
     modifier: Modifier = Modifier
 ) {
     val items = uiState.filteredLibraryItems
+    val isSelecting = uiState.isSelectionMode
 
     Box(
         modifier = modifier
@@ -90,35 +108,141 @@ fun LibraryScreen(
                 top = 18.dp,
                 bottom = 112.dp
             ),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Minimal Header
+            // Header or Multi-Select Action Bar
             item(key = "library_header") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = stringResource(R.string.library_title),
-                        style = MaterialTheme.typography.headlineLarge.copy(
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.5).sp
-                        ),
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-
+                if (isSelecting) {
                     Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surface
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                IconButton(onClick = onClearSelection) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "ยกเลิก",
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                Text(
+                                    text = "เลือก ${uiState.selectedLibraryIds.size} รายการ",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = onSelectAll) {
+                                    Icon(
+                                        imageVector = Icons.Filled.SelectAll,
+                                        contentDescription = "เลือกทั้งหมด",
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                IconButton(onClick = onShareSelected) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Share,
+                                        contentDescription = "แชร์ที่เลือก",
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                IconButton(onClick = onDeleteSelected) {
+                                    Icon(
+                                        imageVector = Icons.Filled.DeleteOutline,
+                                        contentDescription = "ลบที่เลือก",
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "${uiState.completedDownloads.size} • ${formatFileSize(uiState.totalSavedBytes)}",
-                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = DisplayFontFamily),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            text = stringResource(R.string.library_title),
+                            style = MaterialTheme.typography.headlineLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.5).sp
+                            ),
+                            color = MaterialTheme.colorScheme.onBackground
                         )
+
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface
+                        ) {
+                            Text(
+                                text = "${uiState.completedDownloads.size} • ${formatFileSize(uiState.totalSavedBytes)}",
+                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = DisplayFontFamily),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
                     }
+                }
+            }
+
+            // Minimal Capsule Search Bar (when there are downloaded items)
+            if (uiState.completedDownloads.isNotEmpty()) {
+                item(key = "library_search") {
+                    TextField(
+                        value = uiState.librarySearchQuery,
+                        onValueChange = onSearchQueryChange,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(CircleShape)
+                            .testTag("library_search_field"),
+                        placeholder = {
+                            Text(
+                                text = "ค้นหาชื่อคลิป, ชื่อช่อง หรือแพลตฟอร์ม…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            if (uiState.librarySearchQuery.isNotEmpty()) {
+                                IconButton(onClick = { onSearchQueryChange("") }) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "ล้างการค้นหา",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = CircleShape,
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surface,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent
+                        )
+                    )
                 }
             }
 
@@ -165,7 +289,7 @@ fun LibraryScreen(
                     )
                 }
             } else {
-                // 2-Column Visual Gallery Grid
+                // 2-Column Visual Gallery Grid (Long-press to multi-select)
                 val rows = items.chunked(2)
                 items(rows, key = { row -> "grid_${row.first().id}" }) { rowItems ->
                     Row(
@@ -173,9 +297,15 @@ fun LibraryScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         rowItems.forEach { record ->
+                            val isSelected = record.id in uiState.selectedLibraryIds
                             LibraryGridTile(
                                 record = record,
-                                onPlay = { onPlayClick(record) },
+                                isSelecting = isSelecting,
+                                isSelected = isSelected,
+                                onClick = {
+                                    if (isSelecting) onToggleSelect(record.id) else onPlayClick(record)
+                                },
+                                onLongClick = { onToggleSelect(record.id) },
                                 onShare = { onShareClick(record) },
                                 onDelete = { onDeleteClick(record) },
                                 modifier = Modifier.weight(1f)
@@ -191,10 +321,14 @@ fun LibraryScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LibraryGridTile(
     record: DownloadRecordEntity,
-    onPlay: () -> Unit,
+    isSelecting: Boolean,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
@@ -209,7 +343,15 @@ private fun LibraryGridTile(
         modifier = modifier
             .aspectRatio(0.78f)
             .clip(RoundedCornerShape(22.dp))
-            .clickable(onClick = onPlay)
+            .border(
+                width = if (isSelected) 2.5.dp else 0.dp,
+                color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                shape = RoundedCornerShape(22.dp)
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
             .testTag("library_item_${record.id}"),
         shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface
@@ -257,7 +399,7 @@ private fun LibraryGridTile(
                     )
             )
 
-            // Top badges: Platform + Format
+            // Top badges: Platform + Format (or Selection Checkmark)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -267,21 +409,30 @@ private fun LibraryGridTile(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 PlatformPill(platform = record.platformEnum)
-                Surface(
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.62f)
-                ) {
-                    Text(
-                        text = record.fileExtension.uppercase(),
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = DisplayFontFamily),
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                if (isSelecting) {
+                    Icon(
+                        imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                        contentDescription = null,
+                        tint = if (isSelected) MaterialTheme.colorScheme.primary else Color.White,
+                        modifier = Modifier.size(22.dp)
                     )
+                } else {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.62f)
+                    ) {
+                        Text(
+                            text = record.fileExtension.uppercase(),
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = DisplayFontFamily),
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
                 }
             }
 
             // Center subtle play badge for video/audio
-            if (!record.isImage) {
+            if (!record.isImage && !isSelecting) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.Center)
@@ -335,38 +486,40 @@ private fun LibraryGridTile(
                         modifier = Modifier.weight(1f)
                     )
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.16f))
-                                .clickable(onClick = onShare)
-                                .testTag("share_item_${record.id}"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Share,
-                                contentDescription = stringResource(R.string.action_share),
-                                tint = Color.White,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.16f))
-                                .clickable(onClick = onDelete)
-                                .testTag("delete_item_${record.id}"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.DeleteOutline,
-                                contentDescription = stringResource(R.string.action_delete),
-                                tint = Color(0xFFFF6B6B),
-                                modifier = Modifier.size(15.dp)
-                            )
+                    if (!isSelecting) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.16f))
+                                    .clickable(onClick = onShare)
+                                    .testTag("share_item_${record.id}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Share,
+                                    contentDescription = stringResource(R.string.action_share),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.16f))
+                                    .clickable(onClick = onDelete)
+                                    .testTag("delete_item_${record.id}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.DeleteOutline,
+                                    contentDescription = stringResource(R.string.action_delete),
+                                    tint = Color(0xFFFF6B6B),
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -409,14 +562,14 @@ private fun LibraryEmptyState(
                 )
             }
             Text(
-                text = if (hasAnyDownloads) "ไม่พบไฟล์ในหมวดหมู่นี้" else stringResource(R.string.library_empty_title),
+                text = if (hasAnyDownloads) "ไม่พบไฟล์ที่ค้นหาหรือในหมวดหมู่นี้" else stringResource(R.string.library_empty_title),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center
             )
             Text(
                 text = if (hasAnyDownloads) {
-                    "ลองเลือกตัวกรองหมวดหมู่อื่นด้านบน"
+                    "ลองเปลี่ยนคำค้นหาหรือเลือกหมวดหมู่อื่นด้านบน"
                 } else {
                     stringResource(R.string.library_empty_subtitle)
                 },

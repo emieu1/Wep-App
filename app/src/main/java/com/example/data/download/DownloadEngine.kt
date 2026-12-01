@@ -35,6 +35,9 @@ class DownloadEngine(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeJobs = ConcurrentHashMap<Long, Job>()
+    private val activeTitles = ConcurrentHashMap<Long, String>()
+    @Volatile
+    private var lastNotificationUpdateMs = 0L
 
     private val _progressMap = MutableStateFlow<Map<Long, DownloadProgressState>>(emptyMap())
     val progressMap: StateFlow<Map<Long, DownloadProgressState>> = _progressMap.asStateFlow()
@@ -44,6 +47,8 @@ class DownloadEngine(
         media: ExtractedMedia,
         quality: QualityOption
     ) {
+        activeTitles[recordId] = media.title
+        DownloadForegroundService.start(context, media.title)
         val job = scope.launch {
             val workDir = File(context.cacheDir, "clipvault_work").apply { mkdirs() }
             val tempFiles = mutableListOf<File>()
@@ -142,6 +147,13 @@ class DownloadEngine(
                     fileSizeBytes = saved.sizeBytes
                 )
                 removeProgress(recordId)
+                DownloadNotificationHelper.showCompleted(
+                    context = context,
+                    recordId = recordId,
+                    title = media.title,
+                    savedUri = saved.uriString,
+                    mimeType = quality.mimeType
+                )
             } catch (_: CancellationException) {
                 withContext(NonCancellable) {
                     downloadDao.updateStatus(recordId, DownloadStatus.CANCELLED.name, "ผู้ใช้ยกเลิกการดาวน์โหลด")
@@ -152,9 +164,14 @@ class DownloadEngine(
                     val msg = e.message?.take(140) ?: "เกิดข้อผิดพลาดระหว่างดาวน์โหลด"
                     downloadDao.updateStatus(recordId, DownloadStatus.FAILED.name, msg)
                     removeProgress(recordId)
+                    DownloadNotificationHelper.showFailed(context, recordId, media.title, msg)
                 }
             } finally {
                 activeJobs.remove(recordId)
+                activeTitles.remove(recordId)
+                if (activeJobs.isEmpty()) {
+                    DownloadForegroundService.stop(context)
+                }
                 tempFiles.forEach { file -> runCatching { if (file.exists()) file.delete() } }
             }
         }
@@ -374,6 +391,28 @@ class DownloadEngine(
 
     private fun emitProgress(state: DownloadProgressState) {
         _progressMap.update { current -> current + (state.recordId to state) }
+        val now = System.currentTimeMillis()
+        if (now - lastNotificationUpdateMs >= 500L) {
+            lastNotificationUpdateMs = now
+            val pct = (state.progress * 100).toInt().coerceIn(0, 100)
+            val title = activeTitles[state.recordId] ?: "ClipVault"
+            val activeCount = activeJobs.size
+            val prefix = if (activeCount > 1) "($activeCount งาน) " else ""
+            val speedText = if (state.speedBytesPerSec > 0L) {
+                val mb = state.speedBytesPerSec / (1024.0 * 1024.0)
+                if (mb >= 1.0) String.format(java.util.Locale.US, " • %.1f MB/s", mb)
+                else String.format(java.util.Locale.US, " • %.0f KB/s", state.speedBytesPerSec / 1024.0)
+            } else ""
+            val statusText = "$prefix$pct%$speedText"
+            val indeterminate = state.status == DownloadStatus.QUEUED || state.status == DownloadStatus.SAVING
+            DownloadNotificationHelper.updateProgress(
+                context = context,
+                title = title,
+                statusText = statusText,
+                progressPercent = pct,
+                indeterminate = indeterminate
+            )
+        }
     }
 
     private fun removeProgress(recordId: Long) {

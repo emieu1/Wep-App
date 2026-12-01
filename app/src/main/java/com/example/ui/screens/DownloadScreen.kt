@@ -663,13 +663,22 @@ private fun MinimalIdleStrip() {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(
+        LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            PlatformPill(platform = MediaPlatform.YOUTUBE)
-            PlatformPill(platform = MediaPlatform.TIKTOK)
-            PlatformPill(platform = MediaPlatform.INSTAGRAM)
+            items(
+                listOf(
+                    MediaPlatform.YOUTUBE,
+                    MediaPlatform.TIKTOK,
+                    MediaPlatform.INSTAGRAM,
+                    MediaPlatform.TWITTER,
+                    MediaPlatform.FACEBOOK
+                ),
+                key = { it.name }
+            ) { platform ->
+                PlatformPill(platform = platform)
+            }
         }
         Text(
             text = "วิดีโอ Full HD • รูปภาพอัลบั้ม • ไฟล์เสียง MP3 • บันทึกลงแกลเลอรีอัตโนมัติ",

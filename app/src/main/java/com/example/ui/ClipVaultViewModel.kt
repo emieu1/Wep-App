@@ -45,6 +45,8 @@ enum class LibraryFilter(val label: String) {
     YOUTUBE("YouTube"),
     TIKTOK("TikTok"),
     INSTAGRAM("Instagram"),
+    TWITTER("X"),
+    FACEBOOK("Facebook"),
     IMAGE("รูปภาพ"),
     AUDIO("เสียงเท่านั้น")
 }
@@ -78,6 +80,8 @@ data class ClipVaultUiState(
     val clipboardSuggestedUrl: String? = null,
     val extractionState: ExtractionUiState = ExtractionUiState.Idle,
     val libraryFilter: LibraryFilter = LibraryFilter.ALL,
+    val librarySearchQuery: String = "",
+    val selectedLibraryIds: Set<Long> = emptySet(),
     val playingRecord: DownloadRecordEntity? = null,
     val recordPendingDelete: DownloadRecordEntity? = null,
     val preferences: UserPreferences = UserPreferences(),
@@ -86,17 +90,31 @@ data class ClipVaultUiState(
     val failedDownloads: List<DownloadRecordEntity> = emptyList(),
     val liveProgress: Map<Long, DownloadProgressState> = emptyMap(),
     val updateState: UpdateUiState = UpdateUiState.Idle,
-    val currentAppVersion: String = "2.0",
+    val currentAppVersion: String = "2.1",
     val updateBannerDismissed: Boolean = false
 ) {
+    val isSelectionMode: Boolean
+        get() = selectedLibraryIds.isNotEmpty()
+
     val filteredLibraryItems: List<DownloadRecordEntity>
-        get() = when (libraryFilter) {
-            LibraryFilter.ALL -> completedDownloads
-            LibraryFilter.YOUTUBE -> completedDownloads.filter { it.platformEnum == MediaPlatform.YOUTUBE && !it.isAudioOnly }
-            LibraryFilter.TIKTOK -> completedDownloads.filter { it.platformEnum == MediaPlatform.TIKTOK && !it.isAudioOnly }
-            LibraryFilter.INSTAGRAM -> completedDownloads.filter { it.platformEnum == MediaPlatform.INSTAGRAM && !it.isAudioOnly }
-            LibraryFilter.IMAGE -> completedDownloads.filter { it.isImage }
-            LibraryFilter.AUDIO -> completedDownloads.filter { it.isAudioOnly }
+        get() {
+            val byFilter = when (libraryFilter) {
+                LibraryFilter.ALL -> completedDownloads
+                LibraryFilter.YOUTUBE -> completedDownloads.filter { it.platformEnum == MediaPlatform.YOUTUBE && !it.isAudioOnly }
+                LibraryFilter.TIKTOK -> completedDownloads.filter { it.platformEnum == MediaPlatform.TIKTOK && !it.isAudioOnly }
+                LibraryFilter.INSTAGRAM -> completedDownloads.filter { it.platformEnum == MediaPlatform.INSTAGRAM && !it.isAudioOnly }
+                LibraryFilter.TWITTER -> completedDownloads.filter { it.platformEnum == MediaPlatform.TWITTER && !it.isAudioOnly }
+                LibraryFilter.FACEBOOK -> completedDownloads.filter { it.platformEnum == MediaPlatform.FACEBOOK && !it.isAudioOnly }
+                LibraryFilter.IMAGE -> completedDownloads.filter { it.isImage }
+                LibraryFilter.AUDIO -> completedDownloads.filter { it.isAudioOnly }
+            }
+            val q = librarySearchQuery.trim()
+            if (q.isEmpty()) return byFilter
+            return byFilter.filter {
+                it.title.contains(q, ignoreCase = true) ||
+                    it.author.contains(q, ignoreCase = true) ||
+                    it.platformEnum.displayName.contains(q, ignoreCase = true)
+            }
         }
 
     val totalSavedBytes: Long
@@ -122,10 +140,12 @@ class ClipVaultViewModel(application: Application) : AndroidViewModel(applicatio
         val clipboardSuggestedUrl: String? = null,
         val extractionState: ExtractionUiState = ExtractionUiState.Idle,
         val libraryFilter: LibraryFilter = LibraryFilter.ALL,
+        val librarySearchQuery: String = "",
+        val selectedLibraryIds: Set<Long> = emptySet(),
         val playingRecord: DownloadRecordEntity? = null,
         val recordPendingDelete: DownloadRecordEntity? = null,
         val updateState: UpdateUiState = UpdateUiState.Idle,
-        val currentAppVersion: String = "2.0",
+        val currentAppVersion: String = "2.1",
         val updateBannerDismissed: Boolean = false
     )
 
@@ -147,6 +167,8 @@ class ClipVaultViewModel(application: Application) : AndroidViewModel(applicatio
             clipboardSuggestedUrl = local.clipboardSuggestedUrl,
             extractionState = local.extractionState,
             libraryFilter = local.libraryFilter,
+            librarySearchQuery = local.librarySearchQuery,
+            selectedLibraryIds = local.selectedLibraryIds,
             playingRecord = local.playingRecord,
             recordPendingDelete = local.recordPendingDelete,
             preferences = prefs,
@@ -292,7 +314,7 @@ class ClipVaultViewModel(application: Application) : AndroidViewModel(applicatio
                 clipboardSuggestedUrl = null
             )
         }
-        analyzeCurrentUrl()
+        analyzeCurrentUrl(autoStart = uiState.value.preferences.autoDownloadOnShare)
     }
 
     fun applyUrlAndAnalyze(url: String) {
@@ -307,11 +329,11 @@ class ClipVaultViewModel(application: Application) : AndroidViewModel(applicatio
         analyzeCurrentUrl()
     }
 
-    fun analyzeCurrentUrl() {
+    fun analyzeCurrentUrl(autoStart: Boolean = false) {
         val raw = _localState.value.urlInput.trim()
         if (raw.isEmpty()) {
             _localState.update {
-                it.copy(extractionState = ExtractionUiState.Error("กรุณาวางลิงก์วิดีโอก่อนตรวจสอบ"))
+                it.copy(extractionState = ExtractionUiState.Error("กรุณาวางลิงก์ก่อนตรวจสอบ"))
             }
             return
         }
@@ -320,7 +342,7 @@ class ClipVaultViewModel(application: Application) : AndroidViewModel(applicatio
             _localState.update {
                 it.copy(
                     extractionState = ExtractionUiState.Error(
-                        "ไม่พบลิงก์ YouTube, TikTok หรือ Instagram ที่รองรับในข้อความนี้"
+                        "ไม่พบลิงก์ YouTube, TikTok, Instagram, X หรือ Facebook ที่รองรับ"
                     )
                 )
             }
@@ -358,6 +380,17 @@ class ClipVaultViewModel(application: Application) : AndroidViewModel(applicatio
                                 selectedQualityId = bestMatch?.id.orEmpty()
                             )
                         )
+                    }
+                    if (autoStart) {
+                        if (initialTab == QualityTab.IMAGE && media.imageQualities.size > 1) {
+                            media.imageQualities.forEach { img ->
+                                downloadRepository.startDownload(media, img)
+                            }
+                            _events.emit("เริ่มดาวน์โหลดอัตโนมัติ ${media.imageQualities.size} รูปแล้ว")
+                        } else if (bestMatch != null) {
+                            downloadRepository.startDownload(media, bestMatch)
+                            _events.emit("เริ่มดาวน์โหลดอัตโนมัติ (${bestMatch.label}) แล้ว")
+                        }
                     }
                 },
                 onFailure = { err ->
@@ -433,6 +466,59 @@ class ClipVaultViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun selectLibraryFilter(filter: LibraryFilter) {
         _localState.update { it.copy(libraryFilter = filter) }
+    }
+
+    fun onLibrarySearchChange(query: String) {
+        _localState.update { it.copy(librarySearchQuery = query) }
+    }
+
+    fun toggleLibrarySelection(recordId: Long) {
+        _localState.update { state ->
+            val next = if (recordId in state.selectedLibraryIds) {
+                state.selectedLibraryIds - recordId
+            } else {
+                state.selectedLibraryIds + recordId
+            }
+            state.copy(selectedLibraryIds = next)
+        }
+    }
+
+    fun selectAllLibraryItems() {
+        val allIds = uiState.value.filteredLibraryItems.map { it.id }.toSet()
+        _localState.update { it.copy(selectedLibraryIds = allIds) }
+    }
+
+    fun clearLibrarySelection() {
+        _localState.update { it.copy(selectedLibraryIds = emptySet()) }
+    }
+
+    fun deleteSelectedLibraryItems() {
+        val ids = _localState.value.selectedLibraryIds
+        if (ids.isEmpty()) return
+        val targets = uiState.value.completedDownloads.filter { it.id in ids }
+        _localState.update { it.copy(selectedLibraryIds = emptySet()) }
+        viewModelScope.launch {
+            targets.forEach { downloadRepository.deleteDownload(it) }
+            _events.emit("ลบไฟล์ที่เลือก ${targets.size} รายการแล้ว")
+        }
+    }
+
+    fun shareSelectedLibraryItems() {
+        val ids = _localState.value.selectedLibraryIds
+        if (ids.isEmpty()) return
+        val uris = uiState.value.completedDownloads
+            .filter { it.id in ids }
+            .mapNotNull { it.savedUri }
+        if (uris.isNotEmpty()) {
+            downloadRepository.mediaStoreSaver.shareMultipleMedia(uris, "ClipVault (${uris.size} ไฟล์)")
+        }
+        _localState.update { it.copy(selectedLibraryIds = emptySet()) }
+    }
+
+    fun setAutoDownloadOnShare(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setAutoDownloadOnShare(enabled)
+        }
     }
 
     fun openInAppPlayer(record: DownloadRecordEntity) {

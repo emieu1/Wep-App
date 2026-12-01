@@ -61,6 +61,7 @@ fun SettingsScreen(
     onSelectPreferredQuality: (Int) -> Unit,
     onToggleDarkTheme: (Boolean) -> Unit,
     onToggleAutoDetectClipboard: (Boolean) -> Unit,
+    onToggleAutoDownloadOnShare: (Boolean) -> Unit = {},
     onClearFailedHistory: () -> Unit,
     onCheckForUpdates: () -> Unit = {},
     onDownloadUpdate: () -> Unit = {},
@@ -250,6 +251,35 @@ fun SettingsScreen(
                                 checked = prefs.autoDetectClipboard,
                                 onCheckedChange = onToggleAutoDetectClipboard,
                                 modifier = Modifier.testTag("auto_clipboard_switch")
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.SystemUpdate,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "แชร์ปุ๊บโหลดปั๊บ (One-Tap)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "เมื่อกดแชร์ลิงก์มาที่ ClipVault จะเริ่มโหลดอัตโนมัติตามความละเอียดที่ตั้งไว้",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = prefs.autoDownloadOnShare,
+                                onCheckedChange = onToggleAutoDownloadOnShare,
+                                modifier = Modifier.testTag("auto_download_share_switch")
                             )
                         }
                     }

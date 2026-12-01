@@ -10,10 +10,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -31,10 +33,12 @@ import com.example.model.DownloadStatus
 import com.example.model.MediaPlatform
 import com.example.ui.theme.DirectLinkBlue
 import com.example.ui.theme.DisplayFontFamily
+import com.example.ui.theme.FacebookBlue
 import com.example.ui.theme.InstagramOrange
 import com.example.ui.theme.InstagramPurple
 import com.example.ui.theme.TikTokCyan
 import com.example.ui.theme.TikTokPink
+import com.example.ui.theme.TwitterSlate
 import com.example.ui.theme.YouTubeRed
 import java.util.Locale
 
@@ -42,6 +46,8 @@ fun platformColor(platform: MediaPlatform): Color = when (platform) {
     MediaPlatform.YOUTUBE -> YouTubeRed
     MediaPlatform.TIKTOK -> TikTokPink
     MediaPlatform.INSTAGRAM -> InstagramPurple
+    MediaPlatform.TWITTER -> TwitterSlate
+    MediaPlatform.FACEBOOK -> FacebookBlue
     MediaPlatform.DIRECT -> DirectLinkBlue
 }
 
@@ -49,6 +55,8 @@ fun platformGradient(platform: MediaPlatform): Brush = when (platform) {
     MediaPlatform.YOUTUBE -> Brush.horizontalGradient(listOf(YouTubeRed, Color(0xFFFF5E62)))
     MediaPlatform.TIKTOK -> Brush.horizontalGradient(listOf(TikTokCyan, TikTokPink))
     MediaPlatform.INSTAGRAM -> Brush.horizontalGradient(listOf(InstagramOrange, InstagramPurple))
+    MediaPlatform.TWITTER -> Brush.horizontalGradient(listOf(Color(0xFF2B2B30), TwitterSlate))
+    MediaPlatform.FACEBOOK -> Brush.horizontalGradient(listOf(FacebookBlue, Color(0xFF00C6FF)))
     MediaPlatform.DIRECT -> Brush.horizontalGradient(listOf(DirectLinkBlue, Color(0xFF06B6D4)))
 }
 
@@ -56,6 +64,8 @@ fun platformIcon(platform: MediaPlatform): ImageVector = when (platform) {
     MediaPlatform.YOUTUBE -> Icons.Filled.PlayArrow
     MediaPlatform.TIKTOK -> Icons.Filled.MusicNote
     MediaPlatform.INSTAGRAM -> Icons.Filled.CameraAlt
+    MediaPlatform.TWITTER -> Icons.Filled.AlternateEmail
+    MediaPlatform.FACEBOOK -> Icons.Filled.Public
     MediaPlatform.DIRECT -> Icons.Filled.Link
 }
 

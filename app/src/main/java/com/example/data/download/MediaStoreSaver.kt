@@ -138,4 +138,21 @@ class MediaStoreSaver(private val context: Context) {
             true
         }.getOrDefault(false)
     }
+
+    fun shareMultipleMedia(uriStrings: List<String>, title: String = "ClipVault"): Boolean {
+        val uris = ArrayList(uriStrings.mapNotNull { runCatching { Uri.parse(it) }.getOrNull() })
+        if (uris.isEmpty()) return false
+        return runCatching {
+            val shareIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "*/*"
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(shareIntent, title).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+            true
+        }.getOrDefault(false)
+    }
 }

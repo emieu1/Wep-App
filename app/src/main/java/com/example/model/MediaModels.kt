@@ -4,6 +4,8 @@ enum class MediaPlatform(val displayName: String) {
     YOUTUBE("YouTube"),
     TIKTOK("TikTok"),
     INSTAGRAM("Instagram"),
+    TWITTER("X"),
+    FACEBOOK("Facebook"),
     DIRECT("Direct Link")
 }
 
