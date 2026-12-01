@@ -5,27 +5,29 @@ import android.webkit.CookieManager
 enum class CookieVaultSite(
     val displayName: String,
     val loginUrl: String,
-    val cookieDomain: String,
-    val authCookieHint: String
+    val cookieDomains: List<String>,
+    val authCookieHints: List<String>
 ) {
     INSTAGRAM(
         displayName = "Instagram",
         loginUrl = "https://www.instagram.com/accounts/login/",
-        cookieDomain = "https://www.instagram.com",
-        authCookieHint = "sessionid="
+        cookieDomains = listOf("https://www.instagram.com", "https://i.instagram.com"),
+        authCookieHints = listOf("sessionid=", "ds_user_id=")
     ),
     TIKTOK(
         displayName = "TikTok",
-        loginUrl = "https://www.tiktok.com/login/phone-or-email/email",
-        cookieDomain = "https://www.tiktok.com",
-        authCookieHint = "sessionid"
+        loginUrl = "https://www.tiktok.com/login",
+        cookieDomains = listOf("https://www.tiktok.com", "https://m.tiktok.com"),
+        authCookieHints = listOf("sessionid=", "sid_tt=", "sessionid_ss=", "uid_tt=")
     ),
     FACEBOOK(
         displayName = "Facebook",
         loginUrl = "https://m.facebook.com/login/",
-        cookieDomain = "https://www.facebook.com",
-        authCookieHint = "c_user="
-    )
+        cookieDomains = listOf("https://m.facebook.com", "https://www.facebook.com"),
+        authCookieHints = listOf("c_user=", "xs=")
+    );
+
+    val cookieDomain: String get() = cookieDomains.first()
 }
 
 object CookieVaultManager {
@@ -37,13 +39,19 @@ object CookieVaultManager {
     }
 
     fun isLoggedIn(site: CookieVaultSite): Boolean {
-        val cookies = getCookieHeader(site.cookieDomain) ?: return false
-        return cookies.contains(site.authCookieHint, ignoreCase = true)
+        return site.cookieDomains.any { domain ->
+            val cookies = getCookieHeader(domain) ?: return@any false
+            site.authCookieHints.any { hint -> cookies.contains(hint, ignoreCase = true) }
+        }
     }
 
     fun getInstagramSessionCookie(): String? {
-        val cookies = getCookieHeader("https://www.instagram.com") ?: return null
-        return cookies.takeIf { it.contains("sessionid=", ignoreCase = true) }
+        val cookies = getCookieHeader("https://www.instagram.com")
+            ?: getCookieHeader("https://i.instagram.com")
+            ?: return null
+        return cookies.takeIf {
+            it.contains("sessionid=", ignoreCase = true) || it.contains("ds_user_id=", ignoreCase = true)
+        }
     }
 
     fun flush() {
@@ -53,11 +61,13 @@ object CookieVaultManager {
     fun clearSiteCookies(site: CookieVaultSite) {
         runCatching {
             val cm = CookieManager.getInstance()
-            val existing = cm.getCookie(site.cookieDomain) ?: return@runCatching
-            existing.split(";").forEach { pair ->
-                val name = pair.substringBefore("=").trim()
-                if (name.isNotEmpty()) {
-                    cm.setCookie(site.cookieDomain, "$name=; Max-Age=0; path=/")
+            site.cookieDomains.forEach { domain ->
+                val existing = cm.getCookie(domain) ?: return@forEach
+                existing.split(";").forEach { pair ->
+                    val name = pair.substringBefore("=").trim()
+                    if (name.isNotEmpty()) {
+                        cm.setCookie(domain, "$name=; Max-Age=0; path=/")
+                    }
                 }
             }
             cm.flush()

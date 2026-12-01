@@ -73,6 +73,16 @@ import com.example.ui.theme.ClipVaultTheme
 class MainActivity : ComponentActivity() {
 
     private val viewModel: ClipVaultViewModel by viewModels()
+    private var pendingAuthSuccess: (() -> Unit)? = null
+
+    private val deviceCredentialLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == RESULT_OK) {
+            pendingAuthSuccess?.invoke()
+        }
+        pendingAuthSuccess = null
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -111,6 +121,11 @@ class MainActivity : ComponentActivity() {
 
             ClipVaultTheme(darkTheme = isDark, accentKey = accentKey) {
                 if (uiState.preferences.appLockEnabled && !appUnlocked) {
+                    LaunchedEffect(Unit) {
+                        authenticateBiometric("ปลดล็อก ClipVault") {
+                            appUnlocked = true
+                        }
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -240,28 +255,63 @@ class MainActivity : ComponentActivity() {
             return
         }
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-            val builder = android.hardware.biometrics.BiometricPrompt.Builder(this)
-                .setTitle(title)
-                .setSubtitle("ยืนยันตัวตนเพื่อเข้าถึง")
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                builder.setAllowedAuthenticators(
-                    android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK or
-                        android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                builder.setDeviceCredentialAllowed(true)
-            }
-            val prompt = builder.build()
-            prompt.authenticate(
-                android.os.CancellationSignal(),
-                mainExecutor,
-                object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
-                    override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult?) {
-                        runOnUiThread { onSuccess() }
-                    }
+            val launched = runCatching {
+                val builder = android.hardware.biometrics.BiometricPrompt.Builder(this)
+                    .setTitle(title)
+                    .setSubtitle("ยืนยันตัวตนเพื่อเข้าถึง")
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                    builder.setAllowedAuthenticators(
+                        android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                            android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    builder.setDeviceCredentialAllowed(true)
                 }
-            )
+                val prompt = builder.build()
+                prompt.authenticate(
+                    android.os.CancellationSignal(),
+                    mainExecutor,
+                    object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult?) {
+                            runOnUiThread { onSuccess() }
+                        }
+
+                        override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                            if (errorCode == android.hardware.biometrics.BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS ||
+                                errorCode == android.hardware.biometrics.BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT ||
+                                errorCode == android.hardware.biometrics.BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE
+                            ) {
+                                runOnUiThread { launchDeviceCredentialFallback(km, title, onSuccess) }
+                            }
+                        }
+                    }
+                )
+            }
+            if (launched.isFailure) {
+                launchDeviceCredentialFallback(km, title, onSuccess)
+            }
+        } else {
+            launchDeviceCredentialFallback(km, title, onSuccess)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun launchDeviceCredentialFallback(
+        km: android.app.KeyguardManager,
+        title: String,
+        onSuccess: () -> Unit
+    ) {
+        val intent = runCatching {
+            km.createConfirmDeviceCredentialIntent(title, "ยืนยันรหัสเครื่องเพื่อเข้าถึง")
+        }.getOrNull()
+        if (intent != null) {
+            pendingAuthSuccess = onSuccess
+            val started = runCatching { deviceCredentialLauncher.launch(intent) }
+            if (started.isFailure) {
+                pendingAuthSuccess = null
+                onSuccess()
+            }
         } else {
             onSuccess()
         }
@@ -561,6 +611,15 @@ private fun ClipVaultApp(
                 }
             }
         }
+
+        // Cookie Vault Full-Screen In-App Login Overlay (hosted in Activity window for MIUI/Android keyboard & focus reliability)
+        val loginSite = uiState.cookieLoginSite
+        if (loginSite != null) {
+            com.example.ui.screens.CookieLoginDialog(
+                site = loginSite,
+                onDismiss = viewModel::dismissCookieLogin
+            )
+        }
     }
 
     // YouTube Playlist Picker Dialog
@@ -585,15 +644,6 @@ private fun ClipVaultApp(
             onCopyTranscript = { text -> onCopyToClipboard(text) },
             onCopySrt = { viewModel.fetchSubtitleSrt { srt -> onCopyToClipboard(srt) } },
             onDismiss = viewModel::dismissSubtitlesDialog
-        )
-    }
-
-    // Cookie Vault In-App Login Dialog
-    val loginSite = uiState.cookieLoginSite
-    if (loginSite != null) {
-        com.example.ui.screens.CookieLoginDialog(
-            site = loginSite,
-            onDismiss = viewModel::dismissCookieLogin
         )
     }
 
