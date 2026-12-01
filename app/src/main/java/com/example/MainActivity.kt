@@ -341,6 +341,7 @@ private fun ClipVaultApp(
                                 onDownloadAllImages = viewModel::startDownloadAllImages,
                                 onStartBatchDownload = viewModel::startBatchDownload,
                                 onCopyCaption = onCopyToClipboard,
+                                onOpenSubtitles = viewModel::openSubtitlesDialog,
                                 onCancelDownload = viewModel::cancelDownload,
                                 onRetryFailed = viewModel::retryFromFailedRecord,
                                 onDownloadUpdate = viewModel::downloadAndInstallUpdate,
@@ -379,8 +380,68 @@ private fun ClipVaultApp(
                                 onClearCache = viewModel::clearAppCache,
                                 onClearFailedHistory = viewModel::clearFailedHistory,
                                 onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
-                                onDownloadUpdate = viewModel::downloadAndInstallUpdate
+                                onDownloadUpdate = viewModel::downloadAndInstallUpdate,
+                                onOpenCookieLogin = viewModel::openCookieLogin,
+                                onLogoutCookieSite = viewModel::logoutCookieSite
                             )
+                        }
+                    }
+                }
+
+                // Floating Background Audio Mini-Player (when screen-off audio is active)
+                val audioState by com.example.service.AudioPlaybackService.state.collectAsStateWithLifecycle()
+                if (audioState.recordId != null) {
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(horizontal = 20.dp)
+                            .padding(bottom = if (useNavRail) 16.dp else 84.dp),
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                        shadowElevation = 10.dp,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = audioState.title.take(28),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Surface(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { com.example.service.AudioPlaybackService.togglePlayPause(context) },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary
+                            ) {
+                                Text(
+                                    text = if (audioState.isPlaying) "พัก" else "เล่น",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                )
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { com.example.service.AudioPlaybackService.stop(context) },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Text(
+                                    text = "ปิด",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -401,6 +462,40 @@ private fun ClipVaultApp(
                 }
             }
         }
+    }
+
+    // YouTube Playlist Picker Dialog
+    val playlist = uiState.playlistItems
+    if (playlist != null) {
+        com.example.ui.screens.YouTubePlaylistDialog(
+            items = playlist,
+            onDownloadSelected = viewModel::downloadPlaylistVideos,
+            onDismiss = viewModel::dismissPlaylistDialog
+        )
+    }
+
+    // YouTube Subtitles / Transcript (.SRT) Dialog
+    val subTracks = uiState.subtitleTracks
+    if (subTracks != null) {
+        com.example.ui.screens.SubtitleTranscriptDialog(
+            tracks = subTracks,
+            selectedTrack = uiState.selectedSubtitleTrack,
+            isLoading = uiState.isLoadingSubtitle,
+            transcriptText = uiState.subtitleText,
+            onSelectTrack = viewModel::selectSubtitleTrack,
+            onCopyTranscript = { text -> onCopyToClipboard(text) },
+            onCopySrt = { viewModel.fetchSubtitleSrt { srt -> onCopyToClipboard(srt) } },
+            onDismiss = viewModel::dismissSubtitlesDialog
+        )
+    }
+
+    // Cookie Vault In-App Login Dialog
+    val loginSite = uiState.cookieLoginSite
+    if (loginSite != null) {
+        com.example.ui.screens.CookieLoginDialog(
+            site = loginSite,
+            onDismiss = viewModel::dismissCookieLogin
+        )
     }
 
     // In-App Media Player Dialog

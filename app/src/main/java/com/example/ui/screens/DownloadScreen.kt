@@ -112,6 +112,7 @@ fun DownloadScreen(
     onDownloadAllImages: () -> Unit = {},
     onStartBatchDownload: () -> Unit = {},
     onCopyCaption: (String) -> Unit = {},
+    onOpenSubtitles: (List<com.example.model.SubtitleTrack>) -> Unit = {},
     onCancelDownload: (Long) -> Unit,
     onRetryFailed: (DownloadRecordEntity) -> Unit,
     onDownloadUpdate: () -> Unit = {},
@@ -217,7 +218,8 @@ fun DownloadScreen(
                             onSelectOption = onSelectQualityOption,
                             onStartDownload = onStartDownload,
                             onDownloadAllImages = onDownloadAllImages,
-                            onCopyCaption = { onCopyCaption(state.media.title) }
+                            onCopyCaption = { onCopyCaption(state.media.title) },
+                            onOpenSubtitles = { onOpenSubtitles(state.media.subtitles) }
                         )
                     }
                     ExtractionUiState.Idle -> {
@@ -841,7 +843,8 @@ private fun ExtractedMediaQualityCard(
     onSelectOption: (String) -> Unit,
     onStartDownload: () -> Unit,
     onDownloadAllImages: () -> Unit = {},
-    onCopyCaption: () -> Unit = {}
+    onCopyCaption: () -> Unit = {},
+    onOpenSubtitles: () -> Unit = {}
 ) {
     val media = state.media
     val selectedQuality = state.selectedQuality
@@ -1120,6 +1123,26 @@ private fun ExtractedMediaQualityCard(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "${stringResource(R.string.action_download_all_images)} (${media.imageQualities.size} รูป)",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+
+                // YouTube Subtitles / Transcript (.SRT) CTA
+                if (media.subtitles.isNotEmpty()) {
+                    FilledTonalButton(
+                        onClick = onOpenSubtitles,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp),
+                        shape = CircleShape,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    ) {
+                        Text(
+                            text = "ซับไตเติล & ข้อความ .SRT (${media.subtitles.size} ภาษา)",
                             style = MaterialTheme.typography.labelLarge
                         )
                     }

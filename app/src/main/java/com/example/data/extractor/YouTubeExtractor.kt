@@ -500,6 +500,8 @@ class YouTubeExtractor(
                     .thenBy { it.requiresMuxing }
             )
 
+        val subtitles = parseSubtitleTracks(json)
+
         return ExtractedMedia(
             sourceUrl = sourceUrl,
             platform = MediaPlatform.YOUTUBE,
@@ -508,8 +510,157 @@ class YouTubeExtractor(
             durationSeconds = durationSeconds,
             thumbnailUrl = thumbnailUrl,
             videoQualities = sortedVideos,
-            audioQualities = audioOptions
+            audioQualities = audioOptions,
+            subtitles = subtitles
         )
+    }
+
+    private fun parseSubtitleTracks(root: JSONObject): List<com.example.model.SubtitleTrack> {
+        val tracks = root.optJSONObject("captions")
+            ?.optJSONObject("playerCaptionsTracklistRenderer")
+            ?.optJSONArray("captionTracks")
+            ?: return emptyList()
+
+        val result = mutableListOf<com.example.model.SubtitleTrack>()
+        for (i in 0 until tracks.length()) {
+            val t = tracks.optJSONObject(i) ?: continue
+            val baseUrl = t.optString("baseUrl")
+            if (!baseUrl.startsWith("http")) continue
+            val lang = t.optString("languageCode", "en")
+            val nameObj = t.optJSONObject("name")
+            val label = nameObj?.optString("simpleText")?.ifBlank {
+                nameObj.optJSONArray("runs")?.optJSONObject(0)?.optString("text")
+            } ?: lang.uppercase()
+            result.add(com.example.model.SubtitleTrack(languageCode = lang, label = label, url = baseUrl))
+        }
+        return result.sortedBy {
+            when {
+                it.languageCode.startsWith("th", true) -> 0
+                it.languageCode.startsWith("en", true) -> 1
+                else -> 2
+            }
+        }
+    }
+
+    suspend fun fetchSubtitleContent(track: com.example.model.SubtitleTrack, asSrt: Boolean): Result<String> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val sep = if (track.url.contains("?")) "&" else "?"
+                val jsonUrl = "${track.url}${sep}fmt=json3"
+                val req = Request.Builder()
+                    .url(jsonUrl)
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                    .build()
+
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IllegalStateException("ไม่สามารถโหลดซับไตเติลได้ (HTTP ${resp.code})")
+                    val raw = resp.body?.string().orEmpty()
+                    val events = JSONObject(raw).optJSONArray("events")
+                        ?: throw IllegalStateException("ไม่พบข้อความซับไตเติล")
+
+                    val sb = StringBuilder()
+                    var idx = 1
+                    for (i in 0 until events.length()) {
+                        val ev = events.optJSONObject(i) ?: continue
+                        val segs = ev.optJSONArray("segs") ?: continue
+                        val text = (0 until segs.length())
+                            .mapNotNull { segs.optJSONObject(it)?.optString("utf8") }
+                            .joinToString("")
+                            .replace("\n", " ")
+                            .trim()
+                        if (text.isBlank()) continue
+
+                        if (asSrt) {
+                            val startMs = ev.optLong("tStartMs", 0L)
+                            val durMs = ev.optLong("dDurationMs", 2500L).coerceAtLeast(500L)
+                            sb.append(idx++).append('\n')
+                            sb.append(formatSrtTime(startMs)).append(" --> ").append(formatSrtTime(startMs + durMs)).append('\n')
+                            sb.append(text).append("\n\n")
+                        } else {
+                            sb.append(text).append('\n')
+                        }
+                    }
+                    sb.toString().trim().ifBlank { throw IllegalStateException("ซับไตเติลว่างเปล่า") }
+                }
+            }
+        }
+
+    suspend fun extractPlaylist(playlistId: String): Result<List<com.example.model.PlaylistVideoItem>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val payload = JSONObject().apply {
+                    put("browseId", if (playlistId.startsWith("VL")) playlistId else "VL$playlistId")
+                    put("context", JSONObject().apply {
+                        put("client", JSONObject().apply {
+                            put("clientName", "WEB")
+                            put("clientVersion", "2.20250214.01.00")
+                            put("hl", "th")
+                            put("gl", "TH")
+                        })
+                    })
+                }
+                val req = Request.Builder()
+                    .url("https://www.youtube.com/youtubei/v1/browse?prettyPrint=false")
+                    .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                    .header("Content-Type", "application/json")
+                    .build()
+
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IllegalStateException("ไม่สามารถโหลดเพลย์ลิสต์ได้ (HTTP ${resp.code})")
+                    val raw = resp.body?.string().orEmpty()
+                    val items = mutableListOf<com.example.model.PlaylistVideoItem>()
+                    val seen = mutableSetOf<String>()
+                    // Recursively scan for playlistVideoRenderer objects
+                    collectPlaylistRenderers(JSONObject(raw), items, seen)
+                    if (items.isEmpty()) throw IllegalStateException("ไม่พบวิดีโอในเพลย์ลิสต์นี้")
+                    items.take(50)
+                }
+            }
+        }
+
+    private fun collectPlaylistRenderers(
+        node: Any?,
+        out: MutableList<com.example.model.PlaylistVideoItem>,
+        seen: MutableSet<String>
+    ) {
+        when (node) {
+            is JSONObject -> {
+                val renderer = node.optJSONObject("playlistVideoRenderer")
+                if (renderer != null) {
+                    val vid = renderer.optString("videoId")
+                    if (vid.length == 11 && seen.add(vid)) {
+                        val title = renderer.optJSONObject("title")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text")
+                            ?: renderer.optJSONObject("title")?.optString("simpleText")
+                            ?: "YouTube Video"
+                        val author = renderer.optJSONObject("shortBylineText")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text")
+                            ?: "YouTube"
+                        val thumb = pickBestThumbnail(renderer.optJSONObject("thumbnail")?.optJSONArray("thumbnails"))
+                            ?: "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
+                        val dur = renderer.optJSONObject("lengthText")?.optString("simpleText").orEmpty()
+                        out.add(com.example.model.PlaylistVideoItem(vid, title, author, thumb, dur))
+                    }
+                }
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    collectPlaylistRenderers(node.opt(keys.next()), out, seen)
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    collectPlaylistRenderers(node.opt(i), out, seen)
+                }
+            }
+        }
+    }
+
+    private fun formatSrtTime(ms: Long): String {
+        val totalSecs = ms / 1000L
+        val millis = ms % 1000L
+        val h = totalSecs / 3600L
+        val m = (totalSecs % 3600L) / 60L
+        val s = totalSecs % 60L
+        return String.format(java.util.Locale.US, "%02d:%02d:%02d,%03d", h, m, s, millis)
     }
 
     private fun pickBestThumbnail(thumbnails: JSONArray?): String? {

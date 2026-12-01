@@ -28,10 +28,25 @@ class InstagramExtractor(
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
     suspend fun extract(sourceUrl: String): Result<ExtractedMedia> = withContext(Dispatchers.IO) {
+        // Strategy 0A: Instagram Stories (requires logged-in Cookie Vault session)
+        val storyUser = UrlParser.extractInstagramStoryUsername(sourceUrl)
+        if (storyUser != null) {
+            return@withContext extractStories(sourceUrl, storyUser)
+        }
+
         val shortcode = UrlParser.extractInstagramShortcode(sourceUrl)
             ?: return@withContext Result.failure(
-                IllegalArgumentException("ไม่พบรหัสโพสต์หรือ Reels ของ Instagram ในลิงก์นี้")
+                IllegalArgumentException("ไม่พบรหัสโพสต์, Reels หรือ Stories ของ Instagram ในลิงก์นี้")
             )
+
+        // Strategy 0B: Logged-in Private/Age-Restricted API via Cookie Vault (if user signed in)
+        val sessionCookie = CookieVaultManager.getInstagramSessionCookie()
+        if (!sessionCookie.isNullOrBlank()) {
+            val authResult = runCatching { extractWithSessionCookie(sourceUrl, shortcode, sessionCookie) }.getOrNull()
+            if (authResult != null && (authResult.videoQualities.isNotEmpty() || authResult.imageQualities.isNotEmpty())) {
+                return@withContext Result.success(authResult)
+            }
+        }
 
         // Strategy 1: Logged-out Polaris Desktop GraphQL (supports Reels, Videos, Photos & Carousels)
         val polarisResult = runCatching { extractFromPolarisGraphQl(sourceUrl, shortcode) }.getOrNull()
@@ -60,8 +75,130 @@ class InstagramExtractor(
         }
 
         Result.failure(
-            IllegalStateException("ไม่สามารถดึงวิดีโอหรือรูปภาพจาก Instagram ได้ (โพสต์อาจเป็นบัญชีส่วนตัวหรือต้องเข้าสู่ระบบ)")
+            IllegalStateException("ไม่สามารถดึงวิดีโอหรือรูปภาพจาก Instagram ได้ (หากเป็นบัญชีส่วนตัว ให้ล็อกอินใน ตั้งค่า → Cookie Vault ก่อน)")
         )
+    }
+
+    private fun extractWithSessionCookie(sourceUrl: String, shortcode: String, sessionCookie: String): ExtractedMedia? {
+        val mediaId = shortcodeToMediaId(shortcode)
+        if (mediaId == "0") return null
+        val cfg = RemoteExtractorConfig.current
+        val req = Request.Builder()
+            .url("https://www.instagram.com/api/v1/media/$mediaId/info/")
+            .header("User-Agent", desktopUa)
+            .header("X-IG-App-ID", cfg.igAppId)
+            .header("X-ASBD-ID", cfg.igAsbdId)
+            .header("Cookie", sessionCookie)
+            .header("Referer", "https://www.instagram.com/p/$shortcode/")
+            .header("Accept", "*/*")
+            .build()
+
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return null
+            val raw = resp.body?.string()?.trim() ?: return null
+            if (!raw.startsWith("{")) return null
+            val item = JSONObject(raw).optJSONArray("items")?.optJSONObject(0) ?: return null
+            return parsePolarisMediaJson(sourceUrl, item)
+        }
+    }
+
+    private fun extractStories(sourceUrl: String, username: String): Result<ExtractedMedia> {
+        val sessionCookie = CookieVaultManager.getInstagramSessionCookie()
+            ?: return Result.failure(
+                IllegalStateException("การดาวน์โหลด Instagram Stories ต้องล็อกอินก่อนที่ ตั้งค่า → จัดการบัญชี (Cookie Vault)")
+            )
+
+        return runCatching {
+            val cfg = RemoteExtractorConfig.current
+            val profileReq = Request.Builder()
+                .url("https://www.instagram.com/api/v1/users/web_profile_info/?username=$username")
+                .header("User-Agent", desktopUa)
+                .header("X-IG-App-ID", cfg.igAppId)
+                .header("Cookie", sessionCookie)
+                .header("Referer", "https://www.instagram.com/$username/")
+                .build()
+
+            val userId = client.newCall(profileReq).execute().use { resp ->
+                if (!resp.isSuccessful) throw IllegalStateException("ไม่สามารถดึงข้อมูลผู้ใช้ @$username ได้")
+                val raw = resp.body?.string().orEmpty()
+                JSONObject(raw).optJSONObject("data")?.optJSONObject("user")?.optString("id")
+                    ?.takeIf { it.isNotBlank() }
+                    ?: throw IllegalStateException("ไม่พบผู้ใช้ @$username (คุกกี้อาจหมดอายุ)")
+            }
+
+            val storiesReq = Request.Builder()
+                .url("https://www.instagram.com/api/v1/feed/reels_media/?reel_ids=$userId")
+                .header("User-Agent", desktopUa)
+                .header("X-IG-App-ID", cfg.igAppId)
+                .header("Cookie", sessionCookie)
+                .header("Referer", "https://www.instagram.com/stories/$username/")
+                .build()
+
+            client.newCall(storiesReq).execute().use { resp ->
+                if (!resp.isSuccessful) throw IllegalStateException("ไม่สามารถดึง Stories ของ @$username ได้")
+                val raw = resp.body?.string().orEmpty()
+                val items = JSONObject(raw).optJSONArray("reels_media")?.optJSONObject(0)?.optJSONArray("items")
+                    ?: throw IllegalStateException("ไม่พบ Stories ที่กำลังแสดงอยู่ของ @$username")
+
+                val headers = mapOf("User-Agent" to desktopUa, "Cookie" to sessionCookie)
+                val videoOptions = mutableListOf<QualityOption>()
+                val imageOptions = mutableListOf<QualityOption>()
+                var thumbUrl: String? = null
+
+                for (i in 0 until items.length()) {
+                    val item = items.optJSONObject(i) ?: continue
+                    val bestImg = pickBestImageCandidate(item.optJSONObject("image_versions2")?.optJSONArray("candidates"))
+                    if (thumbUrl == null && bestImg != null) thumbUrl = bestImg.first
+                    val vids = item.optJSONArray("video_versions")
+                    if (vids != null && vids.length() > 0) {
+                        val bestVid = pickBestVideoVersion(vids, item.optInt("original_width", 720), item.optInt("original_height", 1280))
+                        if (bestVid != null) {
+                            videoOptions.add(
+                                QualityOption(
+                                    id = "ig_story_v_$i",
+                                    label = "Story วิดีโอ #${videoOptions.size + 1} (HD MP4)",
+                                    resolutionHeight = resolutionTier(bestVid.second, bestVid.third),
+                                    mimeType = "video/mp4",
+                                    fileExtension = "mp4",
+                                    videoUrl = bestVid.first,
+                                    badgeText = "Story",
+                                    requestHeaders = headers
+                                )
+                            )
+                        }
+                    } else if (bestImg != null) {
+                        imageOptions.add(
+                            QualityOption(
+                                id = "ig_story_img_$i",
+                                label = "Story รูปที่ ${imageOptions.size + 1}",
+                                resolutionHeight = maxOf(bestImg.second, bestImg.third, 1080),
+                                mimeType = mimeTypeForImageUrl(bestImg.first),
+                                fileExtension = extForImageUrl(bestImg.first),
+                                videoUrl = bestImg.first,
+                                isImage = true,
+                                badgeText = "Story",
+                                requestHeaders = headers
+                            )
+                        )
+                    }
+                }
+
+                if (videoOptions.isEmpty() && imageOptions.isEmpty()) {
+                    throw IllegalStateException("ไม่พบสื่อใน Stories ของ @$username")
+                }
+
+                ExtractedMedia(
+                    sourceUrl = sourceUrl,
+                    platform = MediaPlatform.INSTAGRAM,
+                    title = "Instagram Stories • @$username",
+                    author = "@$username",
+                    thumbnailUrl = thumbUrl,
+                    videoQualities = videoOptions,
+                    audioQualities = emptyList(),
+                    imageQualities = imageOptions
+                )
+            }
+        }
     }
 
     private fun shortcodeToMediaId(shortcode: String): String {

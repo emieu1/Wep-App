@@ -37,6 +37,14 @@ class DownloadRepository(context: Context) {
         return extractorOrchestrator.extract(rawInput)
     }
 
+    suspend fun extractYouTubePlaylist(playlistId: String): Result<List<com.example.model.PlaylistVideoItem>> {
+        return extractorOrchestrator.extractYouTubePlaylist(playlistId)
+    }
+
+    suspend fun fetchYouTubeSubtitle(track: com.example.model.SubtitleTrack, asSrt: Boolean): Result<String> {
+        return extractorOrchestrator.fetchYouTubeSubtitle(track, asSrt)
+    }
+
     suspend fun startDownload(
         media: ExtractedMedia,
         quality: QualityOption,

@@ -50,6 +50,14 @@ class MediaExtractorOrchestrator(context: Context? = null) {
         }
     }
 
+    suspend fun extractYouTubePlaylist(playlistId: String): Result<List<com.example.model.PlaylistVideoItem>> {
+        return youTubeExtractor.extractPlaylist(playlistId)
+    }
+
+    suspend fun fetchYouTubeSubtitle(track: com.example.model.SubtitleTrack, asSrt: Boolean): Result<String> {
+        return youTubeExtractor.fetchSubtitleContent(track, asSrt)
+    }
+
     private suspend fun extractDirectLink(url: String): Result<ExtractedMedia> = withContext(Dispatchers.IO) {
         try {
             val request = Request.Builder().url(url).head().build()

@@ -81,6 +81,19 @@ object UrlParser {
         return IG_SHORTCODE_REGEX.find(url)?.groupValues?.getOrNull(1)
     }
 
+    fun extractInstagramStoryUsername(url: String): String? {
+        val m = Regex("""instagram\.com/stories/([A-Za-z0-9._]+)""", RegexOption.IGNORE_CASE).find(url)
+        val user = m?.groupValues?.getOrNull(1)
+        return user?.takeIf { !it.equals("highlights", ignoreCase = true) }
+    }
+
+    fun extractYouTubePlaylistId(url: String): String? {
+        if (!url.contains("youtube.com", ignoreCase = true) && !url.contains("youtu.be", ignoreCase = true)) {
+            return null
+        }
+        return Regex("""[?&]list=([A-Za-z0-9_-]{10,})""").find(url)?.groupValues?.getOrNull(1)
+    }
+
     fun extractTwitterStatusId(url: String): String? {
         return TWITTER_STATUS_REGEX.find(url)?.groupValues?.getOrNull(1)
     }

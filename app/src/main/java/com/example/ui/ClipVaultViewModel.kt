@@ -95,9 +95,16 @@ data class ClipVaultUiState(
     val failedDownloads: List<DownloadRecordEntity> = emptyList(),
     val liveProgress: Map<Long, DownloadProgressState> = emptyMap(),
     val updateState: UpdateUiState = UpdateUiState.Idle,
-    val currentAppVersion: String = "2.2",
+    val currentAppVersion: String = "2.3",
     val updateBannerDismissed: Boolean = false,
-    val cacheSizeBytes: Long = 0L
+    val cacheSizeBytes: Long = 0L,
+    val playlistItems: List<com.example.model.PlaylistVideoItem>? = null,
+    val subtitleTracks: List<com.example.model.SubtitleTrack>? = null,
+    val selectedSubtitleTrack: com.example.model.SubtitleTrack? = null,
+    val subtitleText: String? = null,
+    val isLoadingSubtitle: Boolean = false,
+    val cookieLoginSite: com.example.data.extractor.CookieVaultSite? = null,
+    val cookieRefreshTick: Int = 0
 ) {
     val isSelectionMode: Boolean
         get() = selectedLibraryIds.isNotEmpty()
@@ -179,9 +186,16 @@ class ClipVaultViewModel(application: Application) : AndroidViewModel(applicatio
         val playingRecord: DownloadRecordEntity? = null,
         val recordPendingDelete: DownloadRecordEntity? = null,
         val updateState: UpdateUiState = UpdateUiState.Idle,
-        val currentAppVersion: String = "2.2",
+        val currentAppVersion: String = "2.3",
         val updateBannerDismissed: Boolean = false,
-        val cacheSizeBytes: Long = 0L
+        val cacheSizeBytes: Long = 0L,
+        val playlistItems: List<com.example.model.PlaylistVideoItem>? = null,
+        val subtitleTracks: List<com.example.model.SubtitleTrack>? = null,
+        val selectedSubtitleTrack: com.example.model.SubtitleTrack? = null,
+        val subtitleText: String? = null,
+        val isLoadingSubtitle: Boolean = false,
+        val cookieLoginSite: com.example.data.extractor.CookieVaultSite? = null,
+        val cookieRefreshTick: Int = 0
     )
 
     val uiState: StateFlow<ClipVaultUiState> = combine(
@@ -217,7 +231,14 @@ class ClipVaultViewModel(application: Application) : AndroidViewModel(applicatio
             updateState = local.updateState,
             currentAppVersion = local.currentAppVersion,
             updateBannerDismissed = local.updateBannerDismissed,
-            cacheSizeBytes = local.cacheSizeBytes
+            cacheSizeBytes = local.cacheSizeBytes,
+            playlistItems = local.playlistItems,
+            subtitleTracks = local.subtitleTracks,
+            selectedSubtitleTrack = local.selectedSubtitleTrack,
+            subtitleText = local.subtitleText,
+            isLoadingSubtitle = local.isLoadingSubtitle,
+            cookieLoginSite = local.cookieLoginSite,
+            cookieRefreshTick = local.cookieRefreshTick
         )
     }.stateIn(
         scope = viewModelScope,
@@ -415,10 +436,17 @@ class ClipVaultViewModel(application: Application) : AndroidViewModel(applicatio
             _localState.update {
                 it.copy(
                     extractionState = ExtractionUiState.Error(
-                        "ไม่พบลิงก์ YouTube, TikTok, Instagram, X หรือ Facebook ที่รองรับ"
+                        "ไม่พบลิงก์ YouTube, TikTok, Instagram, X, Facebook, Threads, Pinterest หรือ Reddit ที่รองรับ"
                     )
                 )
             }
+            return
+        }
+
+        // Detect YouTube Playlist URL (youtube.com/playlist?list=...)
+        val playlistId = UrlParser.extractYouTubePlaylistId(raw)
+        if (platform == MediaPlatform.YOUTUBE && playlistId != null && raw.contains("/playlist", ignoreCase = true)) {
+            loadYouTubePlaylist(playlistId)
             return
         }
 
@@ -651,7 +679,135 @@ class ClipVaultViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun openInAppPlayer(record: DownloadRecordEntity) {
+        if (record.isAudioOnly && !record.savedUri.isNullOrBlank()) {
+            com.example.service.AudioPlaybackService.play(
+                context = getApplication(),
+                recordId = record.id,
+                uri = record.savedUri,
+                title = record.title,
+                author = record.author,
+                thumb = record.thumbnailUrl
+            )
+            return
+        }
         _localState.update { it.copy(playingRecord = record) }
+    }
+
+    fun loadYouTubePlaylist(playlistId: String) {
+        _localState.update { it.copy(extractionState = ExtractionUiState.Loading(MediaPlatform.YOUTUBE)) }
+        viewModelScope.launch {
+            val res = downloadRepository.extractYouTubePlaylist(playlistId)
+            res.fold(
+                onSuccess = { items ->
+                    _localState.update {
+                        it.copy(
+                            extractionState = ExtractionUiState.Idle,
+                            playlistItems = items
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _localState.update {
+                        it.copy(
+                            extractionState = ExtractionUiState.Error(
+                                err.message ?: "ไม่สามารถดึงเพลย์ลิสต์ YouTube ได้"
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun dismissPlaylistDialog() {
+        _localState.update { it.copy(playlistItems = null) }
+    }
+
+    fun downloadPlaylistVideos(items: List<com.example.model.PlaylistVideoItem>, audioOnly: Boolean) {
+        if (items.isEmpty()) return
+        _localState.update { it.copy(playlistItems = null) }
+        val preferredHeight = uiState.value.preferences.preferredQualityHeight
+        val useSub = uiState.value.preferences.smartSubfolders
+        viewModelScope.launch {
+            _events.emit("กำลังเข้าคิวโหลด ${items.size} รายการจากเพลย์ลิสต์…")
+            var okCount = 0
+            for (item in items) {
+                val res = downloadRepository.extractMedia(item.videoUrl)
+                res.onSuccess { media ->
+                    val option = if (audioOnly) {
+                        media.audioQualities.firstOrNull()
+                    } else {
+                        pickPreferredQuality(media.videoQualities, preferredHeight)
+                    }
+                    if (option != null) {
+                        downloadRepository.startDownload(media, option, useSub)
+                        okCount++
+                    }
+                }
+            }
+            _events.emit("เข้าคิวเพลย์ลิสต์สำเร็จ $okCount / ${items.size} รายการ")
+        }
+    }
+
+    fun openSubtitlesDialog(tracks: List<com.example.model.SubtitleTrack>) {
+        val first = tracks.firstOrNull() ?: return
+        _localState.update {
+            it.copy(
+                subtitleTracks = tracks,
+                selectedSubtitleTrack = first,
+                subtitleText = null,
+                isLoadingSubtitle = true
+            )
+        }
+        selectSubtitleTrack(first)
+    }
+
+    fun selectSubtitleTrack(track: com.example.model.SubtitleTrack) {
+        _localState.update {
+            it.copy(selectedSubtitleTrack = track, isLoadingSubtitle = true, subtitleText = null)
+        }
+        viewModelScope.launch {
+            val res = downloadRepository.fetchYouTubeSubtitle(track, asSrt = false)
+            _localState.update {
+                it.copy(
+                    isLoadingSubtitle = false,
+                    subtitleText = res.getOrElse { err -> "โหลดไม่สำเร็จ: ${err.message}" }
+                )
+            }
+        }
+    }
+
+    fun fetchSubtitleSrt(onReady: (String) -> Unit) {
+        val track = _localState.value.selectedSubtitleTrack ?: return
+        viewModelScope.launch {
+            val res = downloadRepository.fetchYouTubeSubtitle(track, asSrt = true)
+            res.fold(
+                onSuccess = { srt -> onReady(srt) },
+                onFailure = { err -> _events.emit(err.message ?: "ไม่สามารถสร้างไฟล์ .SRT ได้") }
+            )
+        }
+    }
+
+    fun dismissSubtitlesDialog() {
+        _localState.update {
+            it.copy(subtitleTracks = null, selectedSubtitleTrack = null, subtitleText = null, isLoadingSubtitle = false)
+        }
+    }
+
+    fun openCookieLogin(site: com.example.data.extractor.CookieVaultSite) {
+        _localState.update { it.copy(cookieLoginSite = site) }
+    }
+
+    fun dismissCookieLogin() {
+        _localState.update { it.copy(cookieLoginSite = null, cookieRefreshTick = it.cookieRefreshTick + 1) }
+    }
+
+    fun logoutCookieSite(site: com.example.data.extractor.CookieVaultSite) {
+        com.example.data.extractor.CookieVaultManager.clearSiteCookies(site)
+        _localState.update { it.copy(cookieRefreshTick = it.cookieRefreshTick + 1) }
+        viewModelScope.launch {
+            _events.emit("ออกจากระบบ ${site.displayName} แล้ว")
+        }
     }
 
     fun closeInAppPlayer() {

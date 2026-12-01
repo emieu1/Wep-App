@@ -48,6 +48,22 @@ data class QualityOption(
     val requestHeaders: Map<String, String> = emptyMap()
 )
 
+data class SubtitleTrack(
+    val languageCode: String,
+    val label: String,
+    val url: String
+)
+
+data class PlaylistVideoItem(
+    val videoId: String,
+    val title: String,
+    val author: String,
+    val thumbnailUrl: String?,
+    val durationText: String
+) {
+    val videoUrl: String get() = "https://www.youtube.com/watch?v=$videoId"
+}
+
 data class ExtractedMedia(
     val sourceUrl: String,
     val platform: MediaPlatform,
@@ -57,7 +73,8 @@ data class ExtractedMedia(
     val thumbnailUrl: String? = null,
     val videoQualities: List<QualityOption>,
     val audioQualities: List<QualityOption>,
-    val imageQualities: List<QualityOption> = emptyList()
+    val imageQualities: List<QualityOption> = emptyList(),
+    val subtitles: List<SubtitleTrack> = emptyList()
 )
 
 data class DownloadProgressState(

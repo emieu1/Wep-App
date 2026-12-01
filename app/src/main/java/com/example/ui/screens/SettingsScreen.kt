@@ -67,6 +67,8 @@ fun SettingsScreen(
     onClearFailedHistory: () -> Unit,
     onCheckForUpdates: () -> Unit = {},
     onDownloadUpdate: () -> Unit = {},
+    onOpenCookieLogin: (com.example.data.extractor.CookieVaultSite) -> Unit = {},
+    onLogoutCookieSite: (com.example.data.extractor.CookieVaultSite) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val prefs = uiState.preferences
@@ -108,6 +110,15 @@ fun SettingsScreen(
                     updateState = uiState.updateState,
                     onCheckForUpdates = onCheckForUpdates,
                     onDownloadUpdate = onDownloadUpdate
+                )
+            }
+
+            // 1B. Cookie Vault (On-Device Login for Private IG / Stories / TikTok / FB)
+            item(key = "cookie_vault_card") {
+                CookieVaultSettingsCard(
+                    refreshTick = uiState.cookieRefreshTick,
+                    onLogin = onOpenCookieLogin,
+                    onLogout = onLogoutCookieSite
                 )
             }
 
@@ -637,6 +648,89 @@ private fun StorageStatChip(
                 style = MaterialTheme.typography.labelMedium.copy(fontFamily = DisplayFontFamily),
                 color = MaterialTheme.colorScheme.onSurface
             )
+        }
+    }
+}
+
+@Composable
+private fun CookieVaultSettingsCard(
+    refreshTick: Int,
+    onLogin: (com.example.data.extractor.CookieVaultSite) -> Unit,
+    onLogout: (com.example.data.extractor.CookieVaultSite) -> Unit
+) {
+    // Re-evaluate cookie login status whenever refreshTick increments
+    val tickKey = refreshTick
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "จัดการบัญชีในเครื่อง (Cookie Vault)",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "ล็อกอินเพื่อโหลด IG Stories, โพสต์ส่วนตัว หรือคลิปจำกัดอายุ (เก็บเฉพาะในเครื่อง 100%)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            com.example.data.extractor.CookieVaultSite.entries.forEach { site ->
+                val connected = tickKey >= 0 && com.example.data.extractor.CookieVaultManager.isLoggedIn(site)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text(
+                            text = site.displayName,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (connected) "เชื่อมต่อแล้ว" else "ยังไม่เชื่อมต่อ",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (connected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    if (connected) {
+                        FilledTonalButton(
+                            onClick = { onLogout(site) },
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        ) {
+                            Text("ออก", style = MaterialTheme.typography.labelMedium)
+                        }
+                    } else {
+                        FilledTonalButton(
+                            onClick = { onLogin(site) },
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onSurface
+                            )
+                        ) {
+                            Text("เข้าสู่ระบบ", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
         }
     }
 }
