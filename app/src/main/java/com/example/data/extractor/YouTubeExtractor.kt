@@ -28,47 +28,51 @@ class YouTubeExtractor(
     )
 
     private val profiles = listOf(
+        // 1. VISIONOS: Accepts full-file and mid-file Ranges without PO Token or JS runtime (yt-dlp 2026 default)
+        InnerTubeClientProfile(
+            name = "VISIONOS",
+            clientName = "VISIONOS",
+            clientVersion = "1.02",
+            clientHeaderId = "101",
+            userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+            extraClientFields = mapOf(
+                "deviceMake" to "Apple",
+                "deviceModel" to "RealityDevice17,1",
+                "osName" to "visionOS",
+                "osVersion" to "26.5.23O471",
+                "hl" to "th",
+                "gl" to "TH"
+            )
+        ),
+        // 2. IOS_PRODUCER: No PO Token required, serves clean H.264 + M4A streams ideal for MediaMuxer
+        InnerTubeClientProfile(
+            name = "IOS_PRODUCER",
+            clientName = "IOS_PRODUCER",
+            clientVersion = "0.147.945",
+            clientHeaderId = "92",
+            userAgent = "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            extraClientFields = mapOf(
+                "deviceMake" to "Apple",
+                "deviceModel" to "iPhone16,2",
+                "osName" to "iPhone",
+                "osVersion" to "18.3.2.22D82",
+                "hl" to "th",
+                "gl" to "TH"
+            )
+        ),
+        // 3. ANDROID_VR fallback (may be capped at ~1 MiB on some IPs; probe past 1.5 MiB catches this)
         InnerTubeClientProfile(
             name = "ANDROID_VR",
             clientName = "ANDROID_VR",
-            clientVersion = "1.62.27",
+            clientVersion = "1.65.10",
             clientHeaderId = "28",
-            userAgent = "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            userAgent = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
             extraClientFields = mapOf(
                 "deviceMake" to "Oculus",
                 "deviceModel" to "Quest 3",
                 "androidSdkVersion" to 32,
                 "osName" to "Android",
                 "osVersion" to "12L",
-                "hl" to "th",
-                "gl" to "TH"
-            )
-        ),
-        InnerTubeClientProfile(
-            name = "ANDROID_CREATOR",
-            clientName = "ANDROID_CREATOR",
-            clientVersion = "24.30.100",
-            clientHeaderId = "14",
-            userAgent = "com.google.android.apps.youtube.creator/24.30.100 (Linux; U; Android 14) gzip",
-            extraClientFields = mapOf(
-                "androidSdkVersion" to 34,
-                "osName" to "Android",
-                "osVersion" to "14",
-                "hl" to "th",
-                "gl" to "TH"
-            )
-        ),
-        InnerTubeClientProfile(
-            name = "IOS",
-            clientName = "IOS",
-            clientVersion = "20.10.4",
-            clientHeaderId = "5",
-            userAgent = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_1 like Mac OS X;)",
-            extraClientFields = mapOf(
-                "deviceMake" to "Apple",
-                "deviceModel" to "iPhone16,2",
-                "osName" to "iPhone",
-                "osVersion" to "18.3.1.22D72",
                 "hl" to "th",
                 "gl" to "TH"
             )
@@ -106,12 +110,23 @@ class YouTubeExtractor(
                 }
                 val parsed = parsePlayerResponse(sourceUrl, videoId, json, profile.userAgent)
                 if (parsed != null && (parsed.videoQualities.isNotEmpty() || parsed.audioQualities.isNotEmpty())) {
-                    val sampleUrl = parsed.videoQualities.firstOrNull()?.videoUrl
-                        ?: parsed.audioQualities.firstOrNull()?.videoUrl
-                    if (sampleUrl != null && probeStreamDownloadable(sampleUrl, profile.userAgent)) {
+                    val sampleOpt = parsed.videoQualities.firstOrNull()
+                        ?: parsed.audioQualities.firstOrNull()
+                    val videoOk = sampleOpt != null && probeStreamDownloadable(
+                        url = sampleOpt.videoUrl,
+                        userAgent = profile.userAgent,
+                        estimatedSizeBytes = sampleOpt.fileSizeBytes
+                    )
+                    val audioUrl = sampleOpt?.audioUrl
+                    val audioOk = audioUrl == null || probeStreamDownloadable(
+                        url = audioUrl,
+                        userAgent = profile.userAgent,
+                        estimatedSizeBytes = null
+                    )
+                    if (videoOk && audioOk) {
                         return@withContext Result.success(parsed)
                     } else {
-                        lastError = "สตรีมจาก ${profile.name} ถูกปฏิเสธ (403)"
+                        lastError = "สตรีมจาก ${profile.name} ถูกจำกัดสิทธิ์ (403)"
                     }
                 }
             } catch (e: Exception) {
@@ -126,7 +141,7 @@ class YouTubeExtractor(
                 val firstOpt = htmlParsed.videoQualities.firstOrNull()
                     ?: htmlParsed.audioQualities.firstOrNull()
                 val ua = firstOpt?.requestHeaders?.get("User-Agent") ?: "Mozilla/5.0"
-                if (firstOpt != null && probeStreamDownloadable(firstOpt.videoUrl, ua)) {
+                if (firstOpt != null && probeStreamDownloadable(firstOpt.videoUrl, ua, firstOpt.fileSizeBytes)) {
                     return@withContext Result.success(htmlParsed)
                 }
             }
@@ -150,12 +165,23 @@ class YouTubeExtractor(
         )
     }
 
-    private fun probeStreamDownloadable(url: String, userAgent: String): Boolean {
+    private fun probeStreamDownloadable(
+        url: String,
+        userAgent: String,
+        estimatedSizeBytes: Long?
+    ): Boolean {
         return try {
+            // Probe past 1.5 MiB when file is larger than 2 MiB to catch clients capped at ~1 MiB (e.g. ANDROID_VR without POT)
+            val probeStart = if (estimatedSizeBytes != null && estimatedSizeBytes > 2_097_152L) {
+                1_572_864L
+            } else {
+                0L
+            }
+            val probeEnd = probeStart + 1023L
             val req = Request.Builder()
                 .url(url)
                 .header("User-Agent", userAgent)
-                .header("Range", "bytes=0-1")
+                .header("Range", "bytes=$probeStart-$probeEnd")
                 .build()
             client.newCall(req).execute().use { resp ->
                 resp.code == 200 || resp.code == 206
@@ -171,8 +197,8 @@ class YouTubeExtractor(
             JSONObject().put(
                 "client",
                 JSONObject()
-                    .put("clientName", "ANDROID_VR")
-                    .put("clientVersion", "1.62.27")
+                    .put("clientName", "VISIONOS")
+                    .put("clientVersion", "1.02")
             )
         )
         val request = Request.Builder()

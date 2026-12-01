@@ -182,12 +182,26 @@ class DownloadEngine(
         progressStart: Float,
         progressSpan: Float
     ) {
+        // YouTube googlevideo.com requires bounded Range requests to avoid throttling / mid-stream 403
+        if (url.contains("googlevideo.com", ignoreCase = true)) {
+            downloadChunkedRangeFallback(
+                recordId = recordId,
+                url = url,
+                headers = headers,
+                destFile = destFile,
+                status = status,
+                progressStart = progressStart,
+                progressSpan = progressSpan
+            )
+            return
+        }
+
         val reqBuilder = Request.Builder().url(url)
         headers.forEach { (k, v) -> reqBuilder.header(k, v) }
         if (!headers.containsKey("User-Agent")) {
             reqBuilder.header(
                 "User-Agent",
-                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36"
             )
         }
 
@@ -267,7 +281,7 @@ class DownloadEngine(
         progressStart: Float,
         progressSpan: Float
     ) {
-        val chunkSize = 2L * 1024L * 1024L // 2 MB chunks
+        val chunkSize = 4L * 1024L * 1024L // 4 MB bounded chunks
         var offset = 0L
         var totalBytes = -1L
         val buffer = ByteArray(64 * 1024)
