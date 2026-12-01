@@ -1,7 +1,7 @@
-# ClipVault APK Download (v1.3)
+# ClipVault APK Releases
 
-👉 **[กดที่นี่เพื่อดาวน์โหลด ClipVault-v1.3.apk](https://github.com/emieu1/Wep-App/raw/apk-release/ClipVault-v1.3.apk)**
-
-- **Application ID:** `com.aistudio.clipvault.xkrnmt`
-- **Version:** `1.3` (`versionCode = 4`)
-- **Android:** 7.0+ (`minSdk 24`)
+- **Latest (v1.4)**: [ClipVault-v1.4.apk](https://github.com/emieu1/Wep-App/raw/apk-release/ClipVault-v1.4.apk) (SHA-256: `3ea5bd8b9fffb66b6c0f1fa49c17839ee34de6866cd748a602118add57533235`)
+- v1.3: [ClipVault-v1.3.apk](https://github.com/emieu1/Wep-App/raw/apk-release/ClipVault-v1.3.apk)
+- v1.2: [ClipVault-v1.2.apk](https://github.com/emieu1/Wep-App/raw/apk-release/ClipVault-v1.2.apk)
+- v1.1: [ClipVault-v1.1.apk](https://github.com/emieu1/Wep-App/raw/apk-release/ClipVault-v1.1.apk)
+- v1.0: [ClipVault-v1.0.apk](https://github.com/emieu1/Wep-App/raw/apk-release/ClipVault-v1.0.apk)
