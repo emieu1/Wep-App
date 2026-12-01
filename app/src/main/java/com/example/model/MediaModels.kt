@@ -9,6 +9,10 @@ enum class MediaPlatform(val displayName: String) {
     THREADS("Threads"),
     PINTEREST("Pinterest"),
     REDDIT("Reddit"),
+    BILIBILI("Bilibili"),
+    SOUNDCLOUD("SoundCloud"),
+    VIMEO("Vimeo"),
+    TWITCH("Twitch"),
     DIRECT("Direct Link")
 }
 

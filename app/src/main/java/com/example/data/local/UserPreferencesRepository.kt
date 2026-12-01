@@ -15,7 +15,9 @@ data class UserPreferences(
     val isDarkTheme: Boolean = true,
     val autoDetectClipboard: Boolean = true,
     val autoDownloadOnShare: Boolean = false,
-    val smartSubfolders: Boolean = true
+    val smartSubfolders: Boolean = true,
+    val accentColorKey: String = "CRIMSON",
+    val appLockEnabled: Boolean = false
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -26,6 +28,8 @@ class UserPreferencesRepository(private val context: Context) {
         val AUTO_DETECT_CLIPBOARD = booleanPreferencesKey("auto_detect_clipboard")
         val AUTO_DOWNLOAD_ON_SHARE = booleanPreferencesKey("auto_download_on_share")
         val SMART_SUBFOLDERS = booleanPreferencesKey("smart_subfolders")
+        val ACCENT_COLOR_KEY = androidx.datastore.preferences.core.stringPreferencesKey("accent_color_key")
+        val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
     }
 
     val preferences: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -34,7 +38,9 @@ class UserPreferencesRepository(private val context: Context) {
             isDarkTheme = prefs[Keys.IS_DARK_THEME] ?: true,
             autoDetectClipboard = prefs[Keys.AUTO_DETECT_CLIPBOARD] ?: true,
             autoDownloadOnShare = prefs[Keys.AUTO_DOWNLOAD_ON_SHARE] ?: false,
-            smartSubfolders = prefs[Keys.SMART_SUBFOLDERS] ?: true
+            smartSubfolders = prefs[Keys.SMART_SUBFOLDERS] ?: true,
+            accentColorKey = prefs[Keys.ACCENT_COLOR_KEY] ?: "CRIMSON",
+            appLockEnabled = prefs[Keys.APP_LOCK_ENABLED] ?: false
         )
     }
 
@@ -56,5 +62,13 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setSmartSubfolders(enabled: Boolean) {
         context.dataStore.edit { it[Keys.SMART_SUBFOLDERS] = enabled }
+    }
+
+    suspend fun setAccentColorKey(key: String) {
+        context.dataStore.edit { it[Keys.ACCENT_COLOR_KEY] = key }
+    }
+
+    suspend fun setAppLockEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.APP_LOCK_ENABLED] = enabled }
     }
 }

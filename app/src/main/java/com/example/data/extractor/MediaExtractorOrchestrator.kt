@@ -29,13 +29,14 @@ class MediaExtractorOrchestrator(context: Context? = null) {
     private val threadsExtractor = ThreadsExtractor(httpClient)
     private val pinterestExtractor = PinterestExtractor(httpClient)
     private val redditExtractor = RedditExtractor(httpClient)
+    private val extraPlatformsExtractor = ExtraPlatformsExtractor(httpClient)
 
     suspend fun extract(rawInput: String): Result<ExtractedMedia> {
         val url = UrlParser.extractFirstUrl(rawInput)
             ?: return Result.failure(IllegalArgumentException("ไม่พบลิงก์ที่ถูกต้อง กรุณาวางลิงก์ที่รองรับ"))
 
         val platform = UrlParser.detectPlatform(url)
-            ?: return Result.failure(IllegalArgumentException("รองรับ YouTube, TikTok, IG, X, Facebook, Threads, Pinterest, Reddit"))
+            ?: return Result.failure(IllegalArgumentException("รองรับ 12 แพลตฟอร์ม: YT, TikTok, IG, X, FB, Threads, Pinterest, Reddit, Bilibili, SoundCloud, Vimeo, Twitch"))
 
         return when (platform) {
             MediaPlatform.YOUTUBE -> youTubeExtractor.extract(url)
@@ -46,6 +47,10 @@ class MediaExtractorOrchestrator(context: Context? = null) {
             MediaPlatform.THREADS -> threadsExtractor.extract(url)
             MediaPlatform.PINTEREST -> pinterestExtractor.extract(url)
             MediaPlatform.REDDIT -> redditExtractor.extract(url)
+            MediaPlatform.BILIBILI -> extraPlatformsExtractor.extractBilibili(url)
+            MediaPlatform.SOUNDCLOUD -> extraPlatformsExtractor.extractSoundCloud(url)
+            MediaPlatform.VIMEO -> extraPlatformsExtractor.extractVimeo(url)
+            MediaPlatform.TWITCH -> extraPlatformsExtractor.extractTwitchClip(url)
             MediaPlatform.DIRECT -> extractDirectLink(url)
         }
     }

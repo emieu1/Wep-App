@@ -680,17 +680,86 @@ class ClipVaultViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun openInAppPlayer(record: DownloadRecordEntity) {
         if (record.isAudioOnly && !record.savedUri.isNullOrBlank()) {
-            com.example.service.AudioPlaybackService.play(
-                context = getApplication(),
-                recordId = record.id,
-                uri = record.savedUri,
-                title = record.title,
-                author = record.author,
-                thumb = record.thumbnailUrl
-            )
+            val audioRecords = uiState.value.completedDownloads
+                .filter { it.isAudioOnly && !it.savedUri.isNullOrBlank() }
+            val tracks = audioRecords.map {
+                com.example.service.AudioTrackItem(
+                    recordId = it.id,
+                    uri = it.savedUri.orEmpty(),
+                    title = it.title,
+                    author = it.author,
+                    thumbnailUrl = it.thumbnailUrl
+                )
+            }
+            val idx = audioRecords.indexOfFirst { it.id == record.id }.coerceAtLeast(0)
+            com.example.service.AudioPlaybackService.playQueue(getApplication(), tracks, idx)
             return
         }
         _localState.update { it.copy(playingRecord = record) }
+    }
+
+    fun extractAudioFromRecord(record: DownloadRecordEntity) {
+        val useSub = uiState.value.preferences.smartSubfolders
+        viewModelScope.launch {
+            _events.emit("กำลังแยกเสียงจากวิดีโอในเครื่อง…")
+            val res = downloadRepository.extractAudioFromVideo(record, useSub)
+            res.fold(
+                onSuccess = { _events.emit("แยกเสียงเป็นไฟล์ M4A ลงคลังเรียบร้อยแล้ว") },
+                onFailure = { err -> _events.emit(err.message ?: "ไม่สามารถแยกเสียงได้") }
+            )
+        }
+    }
+
+    fun trimVideoRecord(record: DownloadRecordEntity, startMs: Long, endMs: Long) {
+        val useSub = uiState.value.preferences.smartSubfolders
+        viewModelScope.launch {
+            _events.emit("กำลังตัดคลิปในเครื่อง…")
+            val res = downloadRepository.trimVideo(record, startMs, endMs, useSub)
+            res.fold(
+                onSuccess = { _events.emit("บันทึกคลิปที่ตัดลงคลังเรียบร้อยแล้ว") },
+                onFailure = { err -> _events.emit(err.message ?: "ไม่สามารถตัดคลิปได้") }
+            )
+        }
+    }
+
+    fun setAccentColorKey(key: String) {
+        viewModelScope.launch {
+            preferencesRepository.setAccentColorKey(key)
+        }
+    }
+
+    fun setAppLockEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setAppLockEnabled(enabled)
+            _events.emit(if (enabled) "เปิดใช้งาน App Lock ล็อกเปิดแอพแล้ว" else "ปิด App Lock แล้ว")
+        }
+    }
+
+    fun buildBackupJson(): String {
+        return com.example.data.local.BackupManager.exportToJson(uiState.value.completedDownloads)
+    }
+
+    fun importBackupJson(jsonText: String) {
+        val res = com.example.data.local.BackupManager.parseBackupUrls(jsonText)
+        res.fold(
+            onSuccess = { urls ->
+                if (urls.isEmpty()) {
+                    viewModelScope.launch { _events.emit("ไม่พบลิงก์ในข้อมูลสำรอง") }
+                } else {
+                    _localState.update {
+                        it.copy(
+                            currentDestination = AppDestination.DOWNLOAD,
+                            urlInput = urls.joinToString("\n"),
+                            detectedBatchUrls = urls
+                        )
+                    }
+                    viewModelScope.launch { _events.emit("นำเข้า ${urls.size} ลิงก์จากไฟล์สำรองแล้ว พร้อมกดโหลดทั้งหมด!") }
+                }
+            },
+            onFailure = { err ->
+                viewModelScope.launch { _events.emit(err.message ?: "รูปแบบ JSON ไม่ถูกต้อง") }
+            }
+        )
     }
 
     fun loadYouTubePlaylist(playlistId: String) {

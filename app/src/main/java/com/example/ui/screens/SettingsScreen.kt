@@ -69,6 +69,10 @@ fun SettingsScreen(
     onDownloadUpdate: () -> Unit = {},
     onOpenCookieLogin: (com.example.data.extractor.CookieVaultSite) -> Unit = {},
     onLogoutCookieSite: (com.example.data.extractor.CookieVaultSite) -> Unit = {},
+    onSelectAccentColor: (String) -> Unit = {},
+    onToggleAppLock: (Boolean) -> Unit = {},
+    onExportBackup: () -> Unit = {},
+    onImportBackup: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val prefs = uiState.preferences
@@ -113,12 +117,30 @@ fun SettingsScreen(
                 )
             }
 
+            // 1A. 6-Color AMOLED Accent Theme Picker
+            item(key = "accent_theme_card") {
+                AccentThemePickerCard(
+                    selectedKey = prefs.accentColorKey,
+                    onSelect = onSelectAccentColor
+                )
+            }
+
             // 1B. Cookie Vault (On-Device Login for Private IG / Stories / TikTok / FB)
             item(key = "cookie_vault_card") {
                 CookieVaultSettingsCard(
                     refreshTick = uiState.cookieRefreshTick,
                     onLogin = onOpenCookieLogin,
                     onLogout = onLogoutCookieSite
+                )
+            }
+
+            // 1C. App Lock & JSON Backup/Restore
+            item(key = "security_backup_card") {
+                SecurityAndBackupCard(
+                    appLockEnabled = prefs.appLockEnabled,
+                    onToggleAppLock = onToggleAppLock,
+                    onExportBackup = onExportBackup,
+                    onImportBackup = onImportBackup
                 )
             }
 
@@ -729,6 +751,153 @@ private fun CookieVaultSettingsCard(
                             Text("เข้าสู่ระบบ", style = MaterialTheme.typography.labelMedium)
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccentThemePickerCard(
+    selectedKey: String,
+    onSelect: (String) -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "สีธีมหลัก (AMOLED Accent)",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "เลือกสีปุ่มและไฮไลต์ที่ชอบได้ทันที",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                com.example.ui.theme.AppAccentTheme.entries.forEach { theme ->
+                    val selected = theme.key == selectedKey
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelect(theme.key) }
+                            .padding(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(theme.primaryDark),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = theme.label,
+                                    tint = if (theme == com.example.ui.theme.AppAccentTheme.MONOCHROME) Color.Black else Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = theme.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SecurityAndBackupCard(
+    appLockEnabled: Boolean,
+    onToggleAppLock: (Boolean) -> Unit,
+    onExportBackup: () -> Unit,
+    onImportBackup: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "ล็อกเปิดแอพ (App Lock)",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "สแกนนิ้วหรือใส่รหัสเครื่องทุกครั้งที่เปิด ClipVault",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = appLockEnabled,
+                    onCheckedChange = onToggleAppLock
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = onExportBackup,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp),
+                    shape = CircleShape,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    )
+                ) {
+                    Text("สำรองประวัติ JSON", style = MaterialTheme.typography.labelMedium)
+                }
+                FilledTonalButton(
+                    onClick = onImportBackup,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp),
+                    shape = CircleShape,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    )
+                ) {
+                    Text("นำเข้าจากคลิปบอร์ด", style = MaterialTheme.typography.labelMedium)
                 }
             }
         }

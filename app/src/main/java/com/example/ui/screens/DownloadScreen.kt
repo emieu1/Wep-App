@@ -740,7 +740,11 @@ private fun MinimalIdleStrip() {
                     MediaPlatform.FACEBOOK,
                     MediaPlatform.THREADS,
                     MediaPlatform.PINTEREST,
-                    MediaPlatform.REDDIT
+                    MediaPlatform.REDDIT,
+                    MediaPlatform.BILIBILI,
+                    MediaPlatform.SOUNDCLOUD,
+                    MediaPlatform.VIMEO,
+                    MediaPlatform.TWITCH
                 ),
                 key = { it.name }
             ) { platform ->
@@ -748,7 +752,7 @@ private fun MinimalIdleStrip() {
             }
         }
         Text(
-            text = "วิดีโอ Full HD • รูปภาพอัลบั้ม • ไฟล์เสียง MP3 • โหลดหลายลิงก์พร้อมกัน",
+            text = "รองรับ 12 แพลตฟอร์ม • วิดีโอ HD • รูปภาพอัลบั้ม • เพลย์ลิสต์ • ซับ .SRT",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
         )

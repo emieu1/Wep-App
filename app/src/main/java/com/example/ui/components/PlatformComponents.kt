@@ -54,6 +54,10 @@ fun platformColor(platform: MediaPlatform): Color = when (platform) {
     MediaPlatform.THREADS -> ThreadsGray
     MediaPlatform.PINTEREST -> PinterestRed
     MediaPlatform.REDDIT -> RedditOrange
+    MediaPlatform.BILIBILI -> Color(0xFF00A1D6)
+    MediaPlatform.SOUNDCLOUD -> Color(0xFFFF5500)
+    MediaPlatform.VIMEO -> Color(0xFF1AB7EA)
+    MediaPlatform.TWITCH -> Color(0xFF9146FF)
     MediaPlatform.DIRECT -> DirectLinkBlue
 }
 
@@ -66,6 +70,10 @@ fun platformGradient(platform: MediaPlatform): Brush = when (platform) {
     MediaPlatform.THREADS -> Brush.horizontalGradient(listOf(Color(0xFF3A3A40), ThreadsGray))
     MediaPlatform.PINTEREST -> Brush.horizontalGradient(listOf(PinterestRed, Color(0xFFFF4D6D)))
     MediaPlatform.REDDIT -> Brush.horizontalGradient(listOf(RedditOrange, Color(0xFFFF8717)))
+    MediaPlatform.BILIBILI -> Brush.horizontalGradient(listOf(Color(0xFF00A1D6), Color(0xFFFB7299)))
+    MediaPlatform.SOUNDCLOUD -> Brush.horizontalGradient(listOf(Color(0xFFFF5500), Color(0xFFFF8800)))
+    MediaPlatform.VIMEO -> Brush.horizontalGradient(listOf(Color(0xFF1AB7EA), Color(0xFF0066CC)))
+    MediaPlatform.TWITCH -> Brush.horizontalGradient(listOf(Color(0xFF9146FF), Color(0xFF6441A5)))
     MediaPlatform.DIRECT -> Brush.horizontalGradient(listOf(DirectLinkBlue, Color(0xFF06B6D4)))
 }
 
@@ -78,6 +86,10 @@ fun platformIcon(platform: MediaPlatform): ImageVector = when (platform) {
     MediaPlatform.THREADS -> Icons.Filled.AlternateEmail
     MediaPlatform.PINTEREST -> Icons.Filled.CameraAlt
     MediaPlatform.REDDIT -> Icons.Filled.Public
+    MediaPlatform.BILIBILI -> Icons.Filled.PlayArrow
+    MediaPlatform.SOUNDCLOUD -> Icons.Filled.MusicNote
+    MediaPlatform.VIMEO -> Icons.Filled.PlayArrow
+    MediaPlatform.TWITCH -> Icons.Filled.PlayArrow
     MediaPlatform.DIRECT -> Icons.Filled.Link
 }
 

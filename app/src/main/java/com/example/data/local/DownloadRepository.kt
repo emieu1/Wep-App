@@ -104,6 +104,104 @@ class DownloadRepository(context: Context) {
 
     suspend fun clearAppCache(): Long = mediaStoreSaver.clearAppCache()
 
+    suspend fun extractAudioFromVideo(
+        record: DownloadRecordEntity,
+        usePlatformSubfolder: Boolean
+    ): Result<Long> {
+        val uriStr = record.savedUri ?: return Result.failure(IllegalStateException("ไม่พบไฟล์ต้นฉบับ"))
+        val tempFile = java.io.File(appContext.cacheDir, "extract_audio_${System.currentTimeMillis()}.m4a")
+        return try {
+            com.example.data.download.OnDeviceMediaEditor.extractAudioToM4a(
+                context = appContext,
+                sourceUri = android.net.Uri.parse(uriStr),
+                outputFile = tempFile
+            ).map { outFile ->
+                val baseName = com.example.data.extractor.UrlParser.sanitizeFileName("${record.title}_audio")
+                val sub = if (usePlatformSubfolder) record.platformEnum.displayName else null
+                val saved = mediaStoreSaver.saveToDeviceStorage(
+                    sourceFile = outFile,
+                    desiredBaseName = baseName,
+                    extension = "m4a",
+                    mimeType = "audio/mp4",
+                    isAudioOnly = true,
+                    isImage = false,
+                    subfolder = sub
+                )
+                downloadDao.insert(
+                    DownloadRecordEntity(
+                        sourceUrl = record.sourceUrl,
+                        platform = record.platform,
+                        title = "${record.title} (เสียง)",
+                        author = record.author,
+                        thumbnailUrl = record.thumbnailUrl,
+                        qualityLabel = "แยกเสียง (M4A)",
+                        fileExtension = "m4a",
+                        mimeType = "audio/mp4",
+                        isAudioOnly = true,
+                        fileSizeBytes = saved.sizeBytes,
+                        durationSeconds = record.durationSeconds,
+                        savedUri = saved.uriString,
+                        fileName = saved.displayFileName,
+                        status = DownloadStatus.COMPLETED.name
+                    )
+                )
+            }
+        } finally {
+            runCatching { if (tempFile.exists()) tempFile.delete() }
+        }
+    }
+
+    suspend fun trimVideo(
+        record: DownloadRecordEntity,
+        startMs: Long,
+        endMs: Long,
+        usePlatformSubfolder: Boolean
+    ): Result<Long> {
+        val uriStr = record.savedUri ?: return Result.failure(IllegalStateException("ไม่พบไฟล์ต้นฉบับ"))
+        val tempFile = java.io.File(appContext.cacheDir, "trim_video_${System.currentTimeMillis()}.mp4")
+        return try {
+            com.example.data.download.OnDeviceMediaEditor.trimVideoMp4(
+                context = appContext,
+                sourceUri = android.net.Uri.parse(uriStr),
+                outputFile = tempFile,
+                startMs = startMs,
+                endMs = endMs
+            ).map { outFile ->
+                val baseName = com.example.data.extractor.UrlParser.sanitizeFileName("${record.title}_trim")
+                val sub = if (usePlatformSubfolder) record.platformEnum.displayName else null
+                val saved = mediaStoreSaver.saveToDeviceStorage(
+                    sourceFile = outFile,
+                    desiredBaseName = baseName,
+                    extension = "mp4",
+                    mimeType = "video/mp4",
+                    isAudioOnly = false,
+                    isImage = false,
+                    subfolder = sub
+                )
+                downloadDao.insert(
+                    DownloadRecordEntity(
+                        sourceUrl = record.sourceUrl,
+                        platform = record.platform,
+                        title = "${record.title} (ตัดแล้ว)",
+                        author = record.author,
+                        thumbnailUrl = record.thumbnailUrl,
+                        qualityLabel = "ตัดคลิป (MP4)",
+                        fileExtension = "mp4",
+                        mimeType = "video/mp4",
+                        isAudioOnly = false,
+                        fileSizeBytes = saved.sizeBytes,
+                        durationSeconds = ((endMs - startMs) / 1000L).coerceAtLeast(1L),
+                        savedUri = saved.uriString,
+                        fileName = saved.displayFileName,
+                        status = DownloadStatus.COMPLETED.name
+                    )
+                )
+            }
+        } finally {
+            runCatching { if (tempFile.exists()) tempFile.delete() }
+        }
+    }
+
     fun cancelDownload(recordId: Long) {
         downloadEngine.cancelDownload(recordId)
     }

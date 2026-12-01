@@ -50,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -90,6 +91,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val isDark = uiState.preferences.isDarkTheme
+            val accentKey = uiState.preferences.accentColorKey
+            var appUnlocked by remember { androidx.compose.runtime.mutableStateOf(false) }
 
             LaunchedEffect(isDark) {
                 enableEdgeToEdge(
@@ -106,14 +109,55 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            ClipVaultTheme(darkTheme = isDark) {
-                ClipVaultApp(
-                    viewModel = viewModel,
-                    onReadClipboard = { readClipboardText() },
-                    onCopyToClipboard = { text -> copyToClipboard(text) },
-                    onRequestUnlockVault = { authenticateForPrivateVault() },
-                    onEnterPiP = { enterVideoPiP() }
-                )
+            ClipVaultTheme(darkTheme = isDark, accentKey = accentKey) {
+                if (uiState.preferences.appLockEnabled && !appUnlocked) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        androidx.compose.foundation.layout.Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.padding(28.dp)
+                        ) {
+                            Text(
+                                text = "ClipVault ถูกล็อก",
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                text = "ยืนยันตัวตนด้วยลายนิ้วมือหรือรหัสเครื่องเพื่อเข้าใช้งาน",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            androidx.compose.material3.Button(
+                                onClick = {
+                                    authenticateBiometric("ปลดล็อก ClipVault") {
+                                        appUnlocked = true
+                                    }
+                                },
+                                shape = CircleShape
+                            ) {
+                                Text("ปลดล็อกแอพ")
+                            }
+                        }
+                    }
+                } else {
+                    ClipVaultApp(
+                        viewModel = viewModel,
+                        onReadClipboard = { readClipboardText() },
+                        onCopyToClipboard = { text -> copyToClipboard(text) },
+                        onShareText = { text -> sharePlainText(text) },
+                        onRequestUnlockVault = {
+                            authenticateBiometric("ปลดล็อกห้องลับ ClipVault") {
+                                viewModel.unlockPrivateVault()
+                            }
+                        },
+                        onEnterPiP = { enterVideoPiP() }
+                    )
+                }
             }
         }
     }
@@ -159,8 +203,20 @@ class MainActivity : ComponentActivity() {
     private fun copyToClipboard(text: String) {
         runCatching {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            cm?.setPrimaryClip(android.content.ClipData.newPlainText("ClipVault Caption", text))
-            android.widget.Toast.makeText(this, "คัดลอกแคปชันแล้ว", android.widget.Toast.LENGTH_SHORT).show()
+            cm?.setPrimaryClip(android.content.ClipData.newPlainText("ClipVault", text))
+            android.widget.Toast.makeText(this, "คัดลอกเรียบร้อยแล้ว", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun sharePlainText(text: String) {
+        copyToClipboard(text)
+        runCatching {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, text)
+                putExtra(Intent.EXTRA_SUBJECT, "ClipVault Backup JSON")
+            }
+            startActivity(Intent.createChooser(intent, "ส่งออกไฟล์สำรอง ClipVault"))
         }
     }
 
@@ -177,16 +233,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun authenticateForPrivateVault() {
+    private fun authenticateBiometric(title: String, onSuccess: () -> Unit) {
         val km = getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
         if (km == null || !km.isDeviceSecure) {
-            viewModel.unlockPrivateVault()
+            onSuccess()
             return
         }
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
             val builder = android.hardware.biometrics.BiometricPrompt.Builder(this)
-                .setTitle("ปลดล็อกห้องลับ ClipVault")
-                .setSubtitle("ยืนยันตัวตนเพื่อเข้าถึงไฟล์ส่วนตัว")
+                .setTitle(title)
+                .setSubtitle("ยืนยันตัวตนเพื่อเข้าถึง")
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
                 builder.setAllowedAuthenticators(
                     android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK or
@@ -202,12 +258,12 @@ class MainActivity : ComponentActivity() {
                 mainExecutor,
                 object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult?) {
-                        runOnUiThread { viewModel.unlockPrivateVault() }
+                        runOnUiThread { onSuccess() }
                     }
                 }
             )
         } else {
-            viewModel.unlockPrivateVault()
+            onSuccess()
         }
     }
 }
@@ -225,6 +281,7 @@ private fun ClipVaultApp(
     viewModel: ClipVaultViewModel,
     onReadClipboard: () -> String?,
     onCopyToClipboard: (String) -> Unit,
+    onShareText: (String) -> Unit,
     onRequestUnlockVault: () -> Unit,
     onEnterPiP: () -> Unit
 ) {
@@ -382,20 +439,31 @@ private fun ClipVaultApp(
                                 onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
                                 onDownloadUpdate = viewModel::downloadAndInstallUpdate,
                                 onOpenCookieLogin = viewModel::openCookieLogin,
-                                onLogoutCookieSite = viewModel::logoutCookieSite
+                                onLogoutCookieSite = viewModel::logoutCookieSite,
+                                onSelectAccentColor = viewModel::setAccentColorKey,
+                                onToggleAppLock = viewModel::setAppLockEnabled,
+                                onExportBackup = { onShareText(viewModel.buildBackupJson()) },
+                                onImportBackup = {
+                                    val clip = onReadClipboard()
+                                    if (clip.isNullOrBlank()) {
+                                        android.widget.Toast.makeText(context, "กรุณาคัดลอก JSON สำรองไว้ในคลิปบอร์ดก่อน", android.widget.Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        viewModel.importBackupJson(clip)
+                                    }
+                                }
                             )
                         }
                     }
                 }
 
-                // Floating Background Audio Mini-Player (when screen-off audio is active)
+                // Floating Background Audio Queue Mini-Player (Prev / Play-Pause / Next / Loop / Shuffle / Close)
                 val audioState by com.example.service.AudioPlaybackService.state.collectAsStateWithLifecycle()
                 if (audioState.recordId != null) {
                     Surface(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .navigationBarsPadding()
-                            .padding(horizontal = 20.dp)
+                            .padding(horizontal = 14.dp)
                             .padding(bottom = if (useNavRail) 16.dp else 84.dp),
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
@@ -403,17 +471,28 @@ private fun ClipVaultApp(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = audioState.title.take(28),
+                                text = audioState.title.take(18),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
+                            if (audioState.queueSize > 1) {
+                                Surface(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable { com.example.service.AudioPlaybackService.prev(context) },
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceVariant
+                                ) {
+                                    Text("◀", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp))
+                                }
+                            }
                             Surface(
                                 modifier = Modifier
                                     .clip(CircleShape)
@@ -424,9 +503,29 @@ private fun ClipVaultApp(
                                 Text(
                                     text = if (audioState.isPlaying) "พัก" else "เล่น",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                 )
+                            }
+                            if (audioState.queueSize > 1) {
+                                Surface(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable { com.example.service.AudioPlaybackService.next(context) },
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceVariant
+                                ) {
+                                    Text("▶", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp))
+                                }
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { com.example.service.AudioPlaybackService.toggleLoop(context) },
+                                shape = CircleShape,
+                                color = if (audioState.isLooping) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Text("↻", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp))
                             }
                             Surface(
                                 modifier = Modifier
@@ -436,10 +535,10 @@ private fun ClipVaultApp(
                                 color = MaterialTheme.colorScheme.surfaceVariant
                             ) {
                                 Text(
-                                    text = "ปิด",
+                                    text = "✕",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                                 )
                             }
                         }
@@ -509,7 +608,9 @@ private fun ClipVaultApp(
             onOpenExternal = { viewModel.openRecordExternally(latestPlaying) },
             onToggleFavorite = { viewModel.toggleFavorite(latestPlaying) },
             onTogglePrivate = { viewModel.togglePrivateVault(latestPlaying) },
-            onEnterPiP = onEnterPiP
+            onEnterPiP = onEnterPiP,
+            onExtractAudio = { viewModel.extractAudioFromRecord(latestPlaying) },
+            onTrimVideo = { startMs, endMs -> viewModel.trimVideoRecord(latestPlaying, startMs, endMs) }
         )
     }
 

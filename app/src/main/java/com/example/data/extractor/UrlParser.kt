@@ -55,6 +55,10 @@ object UrlParser {
             host.contains("threads.net") || host.contains("threads.com") -> MediaPlatform.THREADS
             host.contains("pinterest.") || host == "pin.it" -> MediaPlatform.PINTEREST
             host.contains("reddit.com") || host == "redd.it" || host == "v.redd.it" -> MediaPlatform.REDDIT
+            host.contains("bilibili.com") || host.contains("bilibili.tv") || host == "b23.tv" -> MediaPlatform.BILIBILI
+            host.contains("soundcloud.com") || host == "on.soundcloud.com" -> MediaPlatform.SOUNDCLOUD
+            host.contains("vimeo.com") -> MediaPlatform.VIMEO
+            host.contains("twitch.tv") -> MediaPlatform.TWITCH
             isDirectMediaUrl(url) -> MediaPlatform.DIRECT
             else -> null
         }

@@ -1,10 +1,13 @@
 package com.example.ui.screens
 
+import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Build
 import android.widget.MediaController
 import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
@@ -26,24 +29,31 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PictureInPictureAlt
+import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -67,6 +77,7 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.local.DownloadRecordEntity
 import com.example.ui.components.PlatformPill
+import com.example.ui.components.formatDuration
 import com.example.ui.components.formatFileSize
 import com.example.ui.theme.DisplayFontFamily
 
@@ -78,13 +89,26 @@ fun InAppMediaPlayerDialog(
     onOpenExternal: () -> Unit,
     onToggleFavorite: () -> Unit = {},
     onTogglePrivate: () -> Unit = {},
-    onEnterPiP: () -> Unit = {}
+    onEnterPiP: () -> Unit = {},
+    onExtractAudio: () -> Unit = {},
+    onTrimVideo: (Long, Long) -> Unit = { _, _ -> }
 ) {
     val mediaUri = remember(record.savedUri) {
         record.savedUri?.let { Uri.parse(it) }
     }
     var videoViewRef: VideoView? = remember { null }
+    var mediaPlayerRef by remember { mutableStateOf<MediaPlayer?>(null) }
     var isFullscreen by remember { mutableStateOf(record.isImage) }
+
+    // Video Speed & Loop state
+    val speedOptions = listOf(0.5f, 1.0f, 1.25f, 1.5f, 2.0f)
+    var currentSpeed by remember { mutableFloatStateOf(1.0f) }
+    var isLooping by remember { mutableStateOf(false) }
+
+    // On-Device Video Trimmer state
+    var showTrimmer by remember { mutableStateOf(false) }
+    var videoDurationMs by remember { mutableLongStateOf((record.durationSeconds * 1000L).coerceAtLeast(10_000L)) }
+    var trimRange by remember { mutableStateOf(0f..1f) }
 
     // Pinch-to-Zoom & Pan state for Pro Image Viewer
     var scale by remember { mutableFloatStateOf(1f) }
@@ -92,11 +116,7 @@ fun InAppMediaPlayerDialog(
     val transformState = rememberTransformableState { zoomChange, offsetChange, _ ->
         val newScale = (scale * zoomChange).coerceIn(1f, 4.5f)
         scale = newScale
-        offset = if (newScale > 1.02f) {
-            offset + offsetChange
-        } else {
-            Offset.Zero
-        }
+        offset = if (newScale > 1.02f) offset + offsetChange else Offset.Zero
     }
 
     DisposableEffect(record.id) {
@@ -114,13 +134,10 @@ fun InAppMediaPlayerDialog(
         Surface(
             modifier = Modifier
                 .then(
-                    if (isFullscreen) {
-                        Modifier.fillMaxSize()
-                    } else {
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp)
-                    }
+                    if (isFullscreen) Modifier.fillMaxSize()
+                    else Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp)
                 )
                 .testTag("in_app_player_dialog"),
             shape = if (isFullscreen) RoundedCornerShape(0.dp) else RoundedCornerShape(26.dp),
@@ -139,14 +156,14 @@ fun InAppMediaPlayerDialog(
                     PlatformPill(platform = record.platformEnum)
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onToggleFavorite, modifier = Modifier.size(40.dp)) {
+                        IconButton(onClick = onToggleFavorite, modifier = Modifier.size(38.dp)) {
                             Icon(
                                 imageVector = if (record.isFavorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
                                 contentDescription = "ติดดาว",
                                 tint = if (record.isFavorite) Color(0xFFFFD60A) else iconTint
                             )
                         }
-                        IconButton(onClick = onTogglePrivate, modifier = Modifier.size(40.dp)) {
+                        IconButton(onClick = onTogglePrivate, modifier = Modifier.size(38.dp)) {
                             Icon(
                                 imageVector = if (record.isPrivate) Icons.Filled.Lock else Icons.Filled.LockOpen,
                                 contentDescription = "ห้องลับ",
@@ -154,7 +171,7 @@ fun InAppMediaPlayerDialog(
                             )
                         }
                         if (!record.isImage && !record.isAudioOnly) {
-                            IconButton(onClick = onEnterPiP, modifier = Modifier.size(40.dp)) {
+                            IconButton(onClick = onEnterPiP, modifier = Modifier.size(38.dp)) {
                                 Icon(
                                     imageVector = Icons.Filled.PictureInPictureAlt,
                                     contentDescription = "PiP",
@@ -165,7 +182,7 @@ fun InAppMediaPlayerDialog(
                         if (!record.isAudioOnly) {
                             IconButton(
                                 onClick = { isFullscreen = !isFullscreen },
-                                modifier = Modifier.size(40.dp)
+                                modifier = Modifier.size(38.dp)
                             ) {
                                 Icon(
                                     imageVector = if (isFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
@@ -177,7 +194,7 @@ fun InAppMediaPlayerDialog(
                         IconButton(
                             onClick = onDismiss,
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(38.dp)
                                 .testTag("close_player_button")
                         ) {
                             Icon(
@@ -189,16 +206,13 @@ fun InAppMediaPlayerDialog(
                     }
                 }
 
-                // Pro Media Surface (Pinch-to-Zoom Image or Fullscreen Video)
+                // Media Surface
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .then(
-                            if (isFullscreen) {
-                                Modifier.weight(1f)
-                            } else {
-                                Modifier.aspectRatio(if (record.isImage) 4f / 5f else 16f / 9f)
-                            }
+                            if (isFullscreen) Modifier.weight(1f)
+                            else Modifier.aspectRatio(if (record.isImage) 4f / 5f else 16f / 9f)
                         )
                         .background(Color.Black)
                         .clipToBounds(),
@@ -231,23 +245,6 @@ fun InAppMediaPlayerDialog(
                                 ),
                             contentScale = ContentScale.Fit
                         )
-
-                        if (scale <= 1.05f) {
-                            Surface(
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(bottom = 12.dp),
-                                shape = CircleShape,
-                                color = Color.Black.copy(alpha = 0.55f)
-                            ) {
-                                Text(
-                                    text = "จีบ 2 นิ้วหรือแตะ 2 ครั้งเพื่อซูม",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.8f),
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
                     } else if (mediaUri != null) {
                         AndroidView(
                             modifier = Modifier.fillMaxSize(),
@@ -259,51 +256,182 @@ fun InAppMediaPlayerDialog(
                                     setMediaController(controller)
                                     setVideoURI(mediaUri)
                                     setOnPreparedListener { mp ->
-                                        mp.isLooping = false
+                                        mediaPlayerRef = mp
+                                        mp.isLooping = isLooping
+                                        if (mp.duration > 0) {
+                                            videoDurationMs = mp.duration.toLong()
+                                        }
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                            runCatching { mp.playbackParams = mp.playbackParams.setSpeed(currentSpeed) }
+                                        }
                                         start()
                                     }
                                 }
                             }
                         )
                     }
+                }
 
-                    if (record.isAudioOnly) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
+                // Video Pro Controls: Speed, Loop, Extract Audio, Trim
+                if (!record.isImage && !record.isAudioOnly) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(if (isFullscreen) Color(0xFF0E0E11) else MaterialTheme.colorScheme.surface)
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Speed cycle pill
+                        Surface(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable {
+                                    val idx = speedOptions.indexOf(currentSpeed)
+                                    val next = speedOptions[(idx + 1) % speedOptions.size]
+                                    currentSpeed = next
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                        runCatching {
+                                            mediaPlayerRef?.let { mp ->
+                                                mp.playbackParams = mp.playbackParams.setSpeed(next)
+                                            }
+                                        }
+                                    }
+                                },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceVariant
                         ) {
-                            if (!record.thumbnailUrl.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = record.thumbnailUrl,
-                                    contentDescription = record.title,
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentScale = ContentScale.Crop,
-                                    alpha = 0.45f
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Filled.Speed, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Text("${currentSpeed}x", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+
+                        // Loop toggle pill
+                        Surface(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable {
+                                    isLooping = !isLooping
+                                    mediaPlayerRef?.isLooping = isLooping
+                                },
+                            shape = CircleShape,
+                            color = if (isLooping) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.Repeat,
+                                    contentDescription = null,
+                                    tint = if (isLooping) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    "วนซ้ำ",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isLooping) Color.White else MaterialTheme.colorScheme.onSurface
                                 )
                             }
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                        }
+
+                        // Extract Audio (.m4a) pill
+                        Surface(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable(onClick = onExtractAudio),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(64.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Audiotrack,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(32.dp)
-                                    )
-                                }
-                                Text(
-                                    text = stringResource(R.string.player_audio_playing),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = Color.White
+                                Icon(Icons.Filled.Audiotrack, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Text("แยกเสียง", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+
+                        // Trim video pill
+                        Surface(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { showTrimmer = !showTrimmer },
+                            shape = CircleShape,
+                            color = if (showTrimmer) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.ContentCut,
+                                    contentDescription = null,
+                                    tint = if (showTrimmer) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(14.dp)
                                 )
+                                Text(
+                                    "ตัดคลิป",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (showTrimmer) Color.White else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+
+                    // Expandable On-Device Video Trimmer
+                    if (showTrimmer) {
+                        val startMs = (trimRange.start * videoDurationMs).toLong()
+                        val endMs = (trimRange.endInclusive * videoDurationMs).toLong()
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "เริ่ม ${formatDuration(startMs / 1000L).ifBlank { "0:00" }}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = DisplayFontFamily),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "จบ ${formatDuration(endMs / 1000L).ifBlank { "0:00" }}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = DisplayFontFamily),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            RangeSlider(
+                                value = trimRange,
+                                onValueChange = { trimRange = it }
+                            )
+                            Button(
+                                onClick = {
+                                    showTrimmer = false
+                                    onTrimVideo(startMs, endMs)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(42.dp),
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = Color.White
+                                )
+                            ) {
+                                Text("บันทึกคลิปที่ตัดลงเครื่อง", style = MaterialTheme.typography.labelLarge)
                             }
                         }
                     }
