@@ -234,7 +234,10 @@ class WebViewMediaExtractor(private val context: Context) {
                     request: WebResourceRequest?
                 ): WebResourceResponse? {
                     val reqUrl = request?.url?.toString() ?: return null
-                    if (reqUrl.contains("googlevideo.com/videoplayback")) {
+                    if (reqUrl.contains("googlevideo.com/videoplayback") &&
+                        !reqUrl.contains("ump=1") &&
+                        !reqUrl.contains("sabr=1")
+                    ) {
                         state.capturedVideoUrls.add(reqUrl)
                     }
                     return super.shouldInterceptRequest(view, request)
@@ -251,11 +254,13 @@ class WebViewMediaExtractor(private val context: Context) {
                         try {
                             var pr = window.ytInitialPlayerResponse;
                             var vd = pr && pr.videoDetails ? pr.videoDetails : null;
-                            var vids = Array.from(document.querySelectorAll('video'))
+                            var vidEls = Array.from(document.querySelectorAll('video'));
+                            var vids = vidEls
                                 .map(v => v.currentSrc || v.src || '')
                                 .filter(u => u && u.startsWith('http'));
                             if (vids.length === 0) {
-                                var playBtn = document.querySelector('.ytp-large-play-button, button[aria-label*="Play"], .player-controls-content');
+                                vidEls.forEach(v => { try { v.muted = true; v.play(); } catch(e) {} });
+                                var playBtn = document.querySelector('.ytp-large-play-button, button[aria-label*="Play"], button[aria-label*="เล่น"], .player-controls-content');
                                 if (playBtn) playBtn.click();
                             }
                             return JSON.stringify({

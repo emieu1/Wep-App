@@ -45,6 +45,20 @@ class YouTubeExtractor(
             )
         ),
         InnerTubeClientProfile(
+            name = "ANDROID_CREATOR",
+            clientName = "ANDROID_CREATOR",
+            clientVersion = "24.30.100",
+            clientHeaderId = "14",
+            userAgent = "com.google.android.apps.youtube.creator/24.30.100 (Linux; U; Android 14) gzip",
+            extraClientFields = mapOf(
+                "androidSdkVersion" to 34,
+                "osName" to "Android",
+                "osVersion" to "14",
+                "hl" to "th",
+                "gl" to "TH"
+            )
+        ),
+        InnerTubeClientProfile(
             name = "IOS",
             clientName = "IOS",
             clientVersion = "20.10.4",
@@ -55,20 +69,6 @@ class YouTubeExtractor(
                 "deviceModel" to "iPhone16,2",
                 "osName" to "iPhone",
                 "osVersion" to "18.3.1.22D72",
-                "hl" to "th",
-                "gl" to "TH"
-            )
-        ),
-        InnerTubeClientProfile(
-            name = "ANDROID",
-            clientName = "ANDROID",
-            clientVersion = "20.10.38",
-            clientHeaderId = "3",
-            userAgent = "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip",
-            extraClientFields = mapOf(
-                "androidSdkVersion" to 34,
-                "osName" to "Android",
-                "osVersion" to "14",
                 "hl" to "th",
                 "gl" to "TH"
             )
@@ -106,7 +106,13 @@ class YouTubeExtractor(
                 }
                 val parsed = parsePlayerResponse(sourceUrl, videoId, json, profile.userAgent)
                 if (parsed != null && (parsed.videoQualities.isNotEmpty() || parsed.audioQualities.isNotEmpty())) {
-                    return@withContext Result.success(parsed)
+                    val sampleUrl = parsed.videoQualities.firstOrNull()?.videoUrl
+                        ?: parsed.audioQualities.firstOrNull()?.videoUrl
+                    if (sampleUrl != null && probeStreamDownloadable(sampleUrl, profile.userAgent)) {
+                        return@withContext Result.success(parsed)
+                    } else {
+                        lastError = "สตรีมจาก ${profile.name} ถูกปฏิเสธ (403)"
+                    }
                 }
             } catch (e: Exception) {
                 lastError = e.message
@@ -117,7 +123,12 @@ class YouTubeExtractor(
         try {
             val htmlParsed = extractFromWatchHtml(sourceUrl, videoId)
             if (htmlParsed != null && (htmlParsed.videoQualities.isNotEmpty() || htmlParsed.audioQualities.isNotEmpty())) {
-                return@withContext Result.success(htmlParsed)
+                val firstOpt = htmlParsed.videoQualities.firstOrNull()
+                    ?: htmlParsed.audioQualities.firstOrNull()
+                val ua = firstOpt?.requestHeaders?.get("User-Agent") ?: "Mozilla/5.0"
+                if (firstOpt != null && probeStreamDownloadable(firstOpt.videoUrl, ua)) {
+                    return@withContext Result.success(htmlParsed)
+                }
             }
         } catch (e: Exception) {
             lastError = e.message
@@ -137,6 +148,21 @@ class YouTubeExtractor(
                     ?: "ไม่สามารถดึงสตรีมวิดีโอจาก YouTube ได้ (วิดีโออาจเป็นส่วนตัว จำกัดอายุ หรือสตรีมสด)"
             )
         )
+    }
+
+    private fun probeStreamDownloadable(url: String, userAgent: String): Boolean {
+        return try {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", userAgent)
+                .header("Range", "bytes=0-1")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                resp.code == 200 || resp.code == 206
+            }
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun fetchVisitorData(): String? {

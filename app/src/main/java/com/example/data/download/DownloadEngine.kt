@@ -192,6 +192,18 @@ class DownloadEngine(
         }
 
         httpClient.newCall(reqBuilder.build()).execute().use { response ->
+            if (response.code == 403) {
+                downloadChunkedRangeFallback(
+                    recordId = recordId,
+                    url = url,
+                    headers = headers,
+                    destFile = destFile,
+                    status = status,
+                    progressStart = progressStart,
+                    progressSpan = progressSpan
+                )
+                return
+            }
             if (!response.isSuccessful) {
                 throw IllegalStateException("เซิร์ฟเวอร์ตอบกลับรหัส ${response.code}")
             }
@@ -243,6 +255,102 @@ class DownloadEngine(
             if (downloaded == 0L) {
                 throw IllegalStateException("ไฟล์ที่ดาวน์โหลดว่างเปล่า (0 bytes)")
             }
+        }
+    }
+
+    private suspend fun downloadChunkedRangeFallback(
+        recordId: Long,
+        url: String,
+        headers: Map<String, String>,
+        destFile: File,
+        status: DownloadStatus,
+        progressStart: Float,
+        progressSpan: Float
+    ) {
+        val chunkSize = 2L * 1024L * 1024L // 2 MB chunks
+        var offset = 0L
+        var totalBytes = -1L
+        val buffer = ByteArray(64 * 1024)
+        var lastTickTime = System.currentTimeMillis()
+        var bytesSinceTick = 0L
+
+        FileOutputStream(destFile).use { output ->
+            while (totalBytes < 0L || offset < totalBytes) {
+                coroutineContext.ensureActive()
+                val end = if (totalBytes > 0L) {
+                    minOf(offset + chunkSize - 1L, totalBytes - 1L)
+                } else {
+                    offset + chunkSize - 1L
+                }
+                val reqBuilder = Request.Builder().url(url)
+                headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+                if (!headers.containsKey("User-Agent")) {
+                    reqBuilder.header(
+                        "User-Agent",
+                        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36"
+                    )
+                }
+                reqBuilder.header("Range", "bytes=$offset-$end")
+
+                httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                    if (resp.code != 200 && resp.code != 206) {
+                        throw IllegalStateException("เซิร์ฟเวอร์ตอบกลับรหัส ${resp.code}")
+                    }
+                    val contentRange = resp.header("Content-Range")
+                    if (contentRange != null && contentRange.contains('/')) {
+                        val parsedTotal = contentRange.substringAfterLast('/').trim().toLongOrNull()
+                        if (parsedTotal != null && parsedTotal > 0L) totalBytes = parsedTotal
+                    }
+                    val body = resp.body ?: throw IllegalStateException("ไม่พบข้อมูลไฟล์จากเซิร์ฟเวอร์")
+                    if (resp.code == 200 && totalBytes < 0L) {
+                        totalBytes = body.contentLength()
+                    }
+
+                    var chunkRead = 0L
+                    body.byteStream().use { input ->
+                        while (true) {
+                            coroutineContext.ensureActive()
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            output.write(buffer, 0, read)
+                            offset += read
+                            chunkRead += read
+                            bytesSinceTick += read
+
+                            val now = System.currentTimeMillis()
+                            val elapsedMs = now - lastTickTime
+                            if (elapsedMs >= 200L) {
+                                val speed = (bytesSinceTick * 1000L) / elapsedMs.coerceAtLeast(1L)
+                                val frac = if (totalBytes > 0L) {
+                                    (offset.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                                } else {
+                                    0.5f
+                                }
+                                emitProgress(
+                                    DownloadProgressState(
+                                        recordId = recordId,
+                                        status = status,
+                                        progress = progressStart + frac * progressSpan,
+                                        bytesDownloaded = offset,
+                                        totalBytes = totalBytes,
+                                        speedBytesPerSec = speed
+                                    )
+                                )
+                                lastTickTime = now
+                                bytesSinceTick = 0L
+                            }
+                        }
+                    }
+                    if (resp.code == 200 || chunkRead == 0L) {
+                        totalBytes = offset
+                    }
+                }
+            }
+            output.flush()
+        }
+
+        if (offset == 0L) {
+            throw IllegalStateException("ไฟล์ที่ดาวน์โหลดว่างเปล่า (0 bytes)")
         }
     }
 
