@@ -3,11 +3,14 @@ package com.example.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.extractor.RemoteExtractorConfig
 import com.example.data.extractor.UrlParser
 import com.example.data.local.DownloadRecordEntity
 import com.example.data.local.DownloadRepository
 import com.example.data.local.UserPreferences
 import com.example.data.local.UserPreferencesRepository
+import com.example.data.update.AppUpdateManager
+import com.example.data.update.UpdateUiState
 import com.example.model.DownloadProgressState
 import com.example.model.DownloadStatus
 import com.example.model.ExtractedMedia
@@ -81,7 +84,10 @@ data class ClipVaultUiState(
     val activeDownloads: List<DownloadRecordEntity> = emptyList(),
     val completedDownloads: List<DownloadRecordEntity> = emptyList(),
     val failedDownloads: List<DownloadRecordEntity> = emptyList(),
-    val liveProgress: Map<Long, DownloadProgressState> = emptyMap()
+    val liveProgress: Map<Long, DownloadProgressState> = emptyMap(),
+    val updateState: UpdateUiState = UpdateUiState.Idle,
+    val currentAppVersion: String = "2.0",
+    val updateBannerDismissed: Boolean = false
 ) {
     val filteredLibraryItems: List<DownloadRecordEntity>
         get() = when (libraryFilter) {
@@ -101,8 +107,11 @@ class ClipVaultViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val downloadRepository = DownloadRepository(application)
     private val preferencesRepository = UserPreferencesRepository(application)
+    private val appUpdateManager = AppUpdateManager(application, downloadRepository.httpClient)
 
-    private val _localState = MutableStateFlow(LocalUiState())
+    private val _localState = MutableStateFlow(
+        LocalUiState(currentAppVersion = appUpdateManager.getCurrentVersionName())
+    )
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val events: SharedFlow<String> = _events.asSharedFlow()
 
@@ -114,7 +123,10 @@ class ClipVaultViewModel(application: Application) : AndroidViewModel(applicatio
         val extractionState: ExtractionUiState = ExtractionUiState.Idle,
         val libraryFilter: LibraryFilter = LibraryFilter.ALL,
         val playingRecord: DownloadRecordEntity? = null,
-        val recordPendingDelete: DownloadRecordEntity? = null
+        val recordPendingDelete: DownloadRecordEntity? = null,
+        val updateState: UpdateUiState = UpdateUiState.Idle,
+        val currentAppVersion: String = "2.0",
+        val updateBannerDismissed: Boolean = false
     )
 
     val uiState: StateFlow<ClipVaultUiState> = combine(
@@ -141,18 +153,90 @@ class ClipVaultViewModel(application: Application) : AndroidViewModel(applicatio
             activeDownloads = active,
             completedDownloads = completed,
             failedDownloads = failed,
-            liveProgress = progressMap
+            liveProgress = progressMap,
+            updateState = local.updateState,
+            currentAppVersion = local.currentAppVersion,
+            updateBannerDismissed = local.updateBannerDismissed
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = ClipVaultUiState()
+        initialValue = ClipVaultUiState(currentAppVersion = appUpdateManager.getCurrentVersionName())
     )
 
     init {
+        RemoteExtractorConfig.loadCached(application)
         viewModelScope.launch {
             downloadRepository.recoverStaleDownloads()
         }
+        viewModelScope.launch {
+            RemoteExtractorConfig.refreshInBackground(application, downloadRepository.httpClient)
+        }
+        checkForUpdates(manual = false)
+    }
+
+    fun checkForUpdates(manual: Boolean = true) {
+        if (_localState.value.updateState is UpdateUiState.Downloading) return
+        if (manual) {
+            _localState.update { it.copy(updateState = UpdateUiState.Checking, updateBannerDismissed = false) }
+        }
+        viewModelScope.launch {
+            val result = appUpdateManager.checkForUpdate()
+            result.fold(
+                onSuccess = { info ->
+                    if (info != null) {
+                        _localState.update {
+                            it.copy(
+                                updateState = UpdateUiState.Available(info),
+                                updateBannerDismissed = false
+                            )
+                        }
+                    } else {
+                        _localState.update {
+                            it.copy(updateState = if (manual) UpdateUiState.UpToDate else UpdateUiState.Idle)
+                        }
+                        if (manual) _events.emit("คุณกำลังใช้เวอร์ชันล่าสุดอยู่แล้ว (v${_localState.value.currentAppVersion})")
+                    }
+                },
+                onFailure = { err ->
+                    if (manual) {
+                        val msg = err.message ?: "ไม่สามารถตรวจสอบอัปเดตได้"
+                        _localState.update { it.copy(updateState = UpdateUiState.Error(msg)) }
+                        _events.emit(msg)
+                    }
+                }
+            )
+        }
+    }
+
+    fun downloadAndInstallUpdate() {
+        val current = _localState.value.updateState
+        val info = (current as? UpdateUiState.Available)?.info ?: return
+        _localState.update { it.copy(updateState = UpdateUiState.Downloading(info, 0f)) }
+
+        viewModelScope.launch {
+            val result = appUpdateManager.downloadApk(info) { progress ->
+                _localState.update { it.copy(updateState = UpdateUiState.Downloading(info, progress)) }
+            }
+            result.fold(
+                onSuccess = { apkFile ->
+                    _localState.update { it.copy(updateState = UpdateUiState.Available(info)) }
+                    val launched = appUpdateManager.launchApkInstaller(apkFile)
+                    if (!launched) {
+                        _events.emit("ดาวน์โหลดเสร็จแล้ว แต่ไม่สามารถเปิดตัวติดตั้งได้")
+                    }
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: "ดาวน์โหลดไฟล์อัปเดตไม่สำเร็จ"
+                    _localState.update { it.copy(updateState = UpdateUiState.Available(info)) }
+                    _events.emit(msg)
+                }
+            )
+        }
+    }
+
+    fun dismissUpdateBanner() {
+        _localState.update { it.copy(updateBannerDismissed = true) }
     }
 
     fun selectDestination(destination: AppDestination) {

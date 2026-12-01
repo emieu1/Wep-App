@@ -15,7 +15,7 @@ private val ClipVaultDarkColorScheme = darkColorScheme(
     primaryContainer = CoralContainerDark,
     onPrimaryContainer = OnCoralContainerDark,
     secondary = LuminousMint,
-    onSecondary = Color(0xFF04221F),
+    onSecondary = Color(0xFF04220D),
     secondaryContainer = MintContainerDark,
     onSecondaryContainer = OnMintContainerDark,
     tertiary = WarmAmber,
@@ -32,11 +32,11 @@ private val ClipVaultDarkColorScheme = darkColorScheme(
     surfaceContainer = ObsidianSurfaceVariant,
     surfaceContainerHigh = ObsidianCardElevated,
     outline = ObsidianOutline,
-    outlineVariant = Color(0xFF212939),
-    error = Color(0xFFFF6B6B),
-    onError = Color(0xFF2A0707),
-    errorContainer = Color(0xFF471519),
-    onErrorContainer = Color(0xFFFFDAD9)
+    outlineVariant = Color(0xFF1D1D22),
+    error = Color(0xFFFF453A),
+    onError = Color(0xFF2B0504),
+    errorContainer = Color(0xFF331111),
+    onErrorContainer = Color(0xFFFFB4AB)
 )
 
 private val ClipVaultLightColorScheme = lightColorScheme(
@@ -44,7 +44,7 @@ private val ClipVaultLightColorScheme = lightColorScheme(
     onPrimary = Color.White,
     primaryContainer = CoralContainerLight,
     onPrimaryContainer = OnCoralContainerLight,
-    secondary = Color(0xFF0D9488),
+    secondary = Color(0xFF248A3D),
     onSecondary = Color.White,
     secondaryContainer = MintContainerLight,
     onSecondaryContainer = OnMintContainerLight,
@@ -60,20 +60,20 @@ private val ClipVaultLightColorScheme = lightColorScheme(
     onSurfaceVariant = TextSecondaryLight,
     surfaceContainerLow = LightSurface,
     surfaceContainer = LightSurfaceVariant,
-    surfaceContainerHigh = Color(0xFFE3E8F2),
+    surfaceContainerHigh = Color(0xFFE4E4EA),
     outline = LightOutline,
-    outlineVariant = Color(0xFFE1E6F0),
-    error = Color(0xFFDC2626),
+    outlineVariant = Color(0xFFE6E6EC),
+    error = Color(0xFFFF3B30),
     onError = Color.White,
-    errorContainer = Color(0xFFFEE2E2),
+    errorContainer = Color(0xFFFFE5E5),
     onErrorContainer = Color(0xFF7F1D1D)
 )
 
 val ClipVaultShapes = Shapes(
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(32.dp)
 )
 
 @Composable

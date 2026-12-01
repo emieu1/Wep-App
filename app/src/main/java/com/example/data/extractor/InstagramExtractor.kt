@@ -116,13 +116,14 @@ class InstagramExtractor(
         }
 
         // Step 2: Request get_ruling_for_content to obtain a valid csrftoken cookie
+        val cfg = RemoteExtractorConfig.current
         val rulingReqBuilder = Request.Builder()
             .url("https://www.instagram.com/api/v1/web/get_ruling_for_content/?content_type=MEDIA&target_id=$mediaId")
             .header("User-Agent", desktopUa)
             .header("Accept", "*/*")
             .header("Accept-Language", "en-US,en;q=0.9")
-            .header("X-IG-App-ID", "936619743392459")
-            .header("X-ASBD-ID", "359341")
+            .header("X-IG-App-ID", cfg.igAppId)
+            .header("X-ASBD-ID", cfg.igAsbdId)
             .header("X-IG-WWW-Claim", "0")
             .header("Origin", "https://www.instagram.com")
             .header("Referer", "https://www.instagram.com/p/$shortcode/")
@@ -142,10 +143,10 @@ class InstagramExtractor(
         val formBody = FormBody.Builder()
             .add("lsd", lsdToken)
             .add("fb_api_caller_class", "RelayModern")
-            .add("fb_api_req_friendly_name", "PolarisLoggedOutDesktopWWWPostRootContentQuery")
+            .add("fb_api_req_friendly_name", cfg.igPolarisFriendlyName)
             .add("server_timestamps", "true")
             .add("variables", """{"media_id":"$mediaId"}""")
-            .add("doc_id", "27130156389949648")
+            .add("doc_id", cfg.igPolarisDocId)
             .build()
 
         val gqlReqBuilder = Request.Builder()
@@ -154,10 +155,10 @@ class InstagramExtractor(
             .header("User-Agent", desktopUa)
             .header("Accept", "*/*")
             .header("Accept-Language", "en-US,en;q=0.9")
-            .header("X-IG-App-ID", "936619743392459")
-            .header("X-ASBD-ID", "359341")
+            .header("X-IG-App-ID", cfg.igAppId)
+            .header("X-ASBD-ID", cfg.igAsbdId)
             .header("X-IG-WWW-Claim", "0")
-            .header("X-FB-Friendly-Name", "PolarisLoggedOutDesktopWWWPostRootContentQuery")
+            .header("X-FB-Friendly-Name", cfg.igPolarisFriendlyName)
             .header("X-FB-LSD", lsdToken)
             .header("X-Requested-With", "XMLHttpRequest")
             .header("Origin", "https://www.instagram.com")

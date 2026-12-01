@@ -9,12 +9,23 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Settings
@@ -27,20 +38,21 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -180,126 +192,120 @@ private fun ClipVaultApp(
             modifier = Modifier.fillMaxSize(),
             containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets.safeDrawing,
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-            bottomBar = {
-                if (!useNavRail) {
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 4.dp
-                    ) {
-                        navItems.forEach { item ->
-                            val selected = uiState.currentDestination == item.destination
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { viewModel.selectDestination(item.destination) },
-                                modifier = Modifier.testTag(item.testTag),
-                                icon = {
-                                    NavIconWithBadge(
-                                        item = item,
-                                        selected = selected,
-                                        activeCount = uiState.activeDownloads.size,
-                                        libraryCount = uiState.completedDownloads.size
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        text = stringResource(item.labelRes),
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                }
-                            )
-                        }
-                    }
-                }
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.padding(bottom = if (useNavRail) 0.dp else 84.dp)
+                )
             }
         ) { innerPadding ->
-            Row(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                if (useNavRail) {
-                    NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.surface
-                    ) {
-                        navItems.forEach { item ->
-                            val selected = uiState.currentDestination == item.destination
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { viewModel.selectDestination(item.destination) },
-                                modifier = Modifier.testTag(item.testTag),
-                                icon = {
-                                    NavIconWithBadge(
-                                        item = item,
-                                        selected = selected,
-                                        activeCount = uiState.activeDownloads.size,
-                                        libraryCount = uiState.completedDownloads.size
-                                    )
+                Row(modifier = Modifier.fillMaxSize()) {
+                    if (useNavRail) {
+                        NavigationRail(
+                            containerColor = MaterialTheme.colorScheme.surface
+                        ) {
+                            navItems.forEach { item ->
+                                val selected = uiState.currentDestination == item.destination
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { viewModel.selectDestination(item.destination) },
+                                    modifier = Modifier.testTag(item.testTag),
+                                    icon = {
+                                        NavIconWithBadge(
+                                            item = item,
+                                            selected = selected,
+                                            activeCount = uiState.activeDownloads.size,
+                                            libraryCount = uiState.completedDownloads.size
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = stringResource(item.labelRes),
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    when (uiState.currentDestination) {
+                        AppDestination.DOWNLOAD -> {
+                            DownloadScreen(
+                                uiState = uiState,
+                                onUrlChange = viewModel::onUrlInputChange,
+                                onPasteClick = {
+                                    val text = onReadClipboard()
+                                    if (text.isNullOrBlank()) {
+                                        viewModel.onUrlInputChange("")
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            context.getString(R.string.error_clipboard_empty),
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    } else {
+                                        viewModel.applyUrlAndAnalyze(text)
+                                    }
                                 },
-                                label = {
-                                    Text(
-                                        text = stringResource(item.labelRes),
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                }
+                                onClearClick = viewModel::clearUrlInput,
+                                onAnalyzeClick = viewModel::analyzeCurrentUrl,
+                                onUseClipboardSuggestion = viewModel::applyUrlAndAnalyze,
+                                onDismissClipboardSuggestion = viewModel::dismissClipboardSuggestion,
+                                onSelectQualityTab = viewModel::selectQualityTab,
+                                onSelectQualityOption = viewModel::selectQualityOption,
+                                onStartDownload = viewModel::startSelectedDownload,
+                                onDownloadAllImages = viewModel::startDownloadAllImages,
+                                onCancelDownload = viewModel::cancelDownload,
+                                onRetryFailed = viewModel::retryFromFailedRecord,
+                                onDownloadUpdate = viewModel::downloadAndInstallUpdate,
+                                onDismissUpdateBanner = viewModel::dismissUpdateBanner
+                            )
+                        }
+
+                        AppDestination.LIBRARY -> {
+                            LibraryScreen(
+                                uiState = uiState,
+                                onSelectFilter = viewModel::selectLibraryFilter,
+                                onPlayClick = viewModel::openInAppPlayer,
+                                onShareClick = viewModel::shareRecord,
+                                onOpenExternalClick = viewModel::openRecordExternally,
+                                onDeleteClick = viewModel::requestDeleteRecord,
+                                onNavigateToDownload = { viewModel.selectDestination(AppDestination.DOWNLOAD) }
+                            )
+                        }
+
+                        AppDestination.SETTINGS -> {
+                            SettingsScreen(
+                                uiState = uiState,
+                                onSelectPreferredQuality = viewModel::setPreferredQuality,
+                                onToggleDarkTheme = viewModel::setDarkTheme,
+                                onToggleAutoDetectClipboard = viewModel::setAutoDetectClipboard,
+                                onClearFailedHistory = viewModel::clearFailedHistory,
+                                onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
+                                onDownloadUpdate = viewModel::downloadAndInstallUpdate
                             )
                         }
                     }
                 }
 
-                when (uiState.currentDestination) {
-                    AppDestination.DOWNLOAD -> {
-                        DownloadScreen(
-                            uiState = uiState,
-                            onUrlChange = viewModel::onUrlInputChange,
-                            onPasteClick = {
-                                val text = onReadClipboard()
-                                if (text.isNullOrBlank()) {
-                                    viewModel.onUrlInputChange("")
-                                    android.widget.Toast.makeText(
-                                        context,
-                                        context.getString(R.string.error_clipboard_empty),
-                                        android.widget.Toast.LENGTH_SHORT
-                                    ).show()
-                                } else {
-                                    viewModel.applyUrlAndAnalyze(text)
-                                }
-                            },
-                            onClearClick = viewModel::clearUrlInput,
-                            onAnalyzeClick = viewModel::analyzeCurrentUrl,
-                            onUseClipboardSuggestion = viewModel::applyUrlAndAnalyze,
-                            onDismissClipboardSuggestion = viewModel::dismissClipboardSuggestion,
-                            onSelectQualityTab = viewModel::selectQualityTab,
-                            onSelectQualityOption = viewModel::selectQualityOption,
-                            onStartDownload = viewModel::startSelectedDownload,
-                            onDownloadAllImages = viewModel::startDownloadAllImages,
-                            onCancelDownload = viewModel::cancelDownload,
-                            onRetryFailed = viewModel::retryFromFailedRecord
-                        )
-                    }
-
-                    AppDestination.LIBRARY -> {
-                        LibraryScreen(
-                            uiState = uiState,
-                            onSelectFilter = viewModel::selectLibraryFilter,
-                            onPlayClick = viewModel::openInAppPlayer,
-                            onShareClick = viewModel::shareRecord,
-                            onOpenExternalClick = viewModel::openRecordExternally,
-                            onDeleteClick = viewModel::requestDeleteRecord,
-                            onNavigateToDownload = { viewModel.selectDestination(AppDestination.DOWNLOAD) }
-                        )
-                    }
-
-                    AppDestination.SETTINGS -> {
-                        SettingsScreen(
-                            uiState = uiState,
-                            onSelectPreferredQuality = viewModel::setPreferredQuality,
-                            onToggleDarkTheme = viewModel::setDarkTheme,
-                            onToggleAutoPaste = viewModel::setAutoDetectClipboard,
-                            onClearFailedHistory = viewModel::clearFailedHistory,
-                            onNavigateBack = { viewModel.selectDestination(AppDestination.DOWNLOAD) }
-                        )
-                    }
+                // Floating Pill Navigation Dock (AMOLED Minimal Pro)
+                if (!useNavRail) {
+                    FloatingPillNavBar(
+                        items = navItems,
+                        selectedDestination = uiState.currentDestination,
+                        activeCount = uiState.activeDownloads.size,
+                        libraryCount = uiState.completedDownloads.size,
+                        onSelect = viewModel::selectDestination,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(bottom = 14.dp)
+                    )
                 }
             }
         }
@@ -343,6 +349,90 @@ private fun ClipVaultApp(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun FloatingPillNavBar(
+    items: List<NavItemSpec>,
+    selectedDestination: AppDestination,
+    activeCount: Int,
+    libraryCount: Int,
+    onSelect: (AppDestination) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        shadowElevation = 14.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            items.forEach { item ->
+                val selected = item.destination == selectedDestination
+                val pillBg = if (selected) MaterialTheme.colorScheme.onBackground else Color.Transparent
+                val contentColor = if (selected) {
+                    MaterialTheme.colorScheme.background
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+
+                val badgeCount = when (item.destination) {
+                    AppDestination.DOWNLOAD -> activeCount
+                    AppDestination.LIBRARY -> libraryCount
+                    AppDestination.SETTINGS -> 0
+                }
+
+                Row(
+                    modifier = Modifier
+                        .height(46.dp)
+                        .clip(CircleShape)
+                        .background(pillBg)
+                        .clickable { onSelect(item.destination) }
+                        .padding(horizontal = if (selected) 16.dp else 14.dp)
+                        .testTag(item.testTag),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Box {
+                        Icon(
+                            imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                            contentDescription = stringResource(item.labelRes),
+                            tint = contentColor,
+                            modifier = Modifier.size(21.dp)
+                        )
+                        if (badgeCount > 0 && !selected) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (item.destination == AppDestination.DOWNLOAD) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.secondary
+                                        }
+                                    )
+                            )
+                        }
+                    }
+                    if (selected) {
+                        Spacer(modifier = Modifier.width(7.dp))
+                        Text(
+                            text = stringResource(item.labelRes),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = contentColor
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
