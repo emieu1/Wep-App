@@ -21,8 +21,10 @@
 
     <!-- Quality Selection -->
     <string name="quality_section_title">เลือกความละเอียดที่ต้องการ</string>
-    <string name="tab_video">วิดีโอ (MP4)</string>
-    <string name="tab_audio">เสียงเท่านั้น</string>
+    <string name="tab_video">วิดีโอ</string>
+    <string name="tab_image">รูปภาพ</string>
+    <string name="tab_audio">เสียง</string>
+    <string name="action_download_all_images">ดาวน์โหลดรูปทั้งหมด</string>
     <string name="badge_hd_mux">รวมภาพ+เสียงในเครื่อง</string>
     <string name="badge_no_watermark">ไร้ลายน้ำ</string>
     <string name="badge_ready">พร้อมเล่นทันที</string>
@@ -30,7 +32,7 @@
 
     <!-- Status Messages -->
     <string name="status_queued">รอคิวดาวน์โหลด…</string>
-    <string name="status_downloading_video">กำลังดาวน์โหลดวิดีโอ…</string>
+    <string name="status_downloading_video">กำลังดาวน์โหลดไฟล์…</string>
     <string name="status_downloading_audio">กำลังดาวน์โหลดแทร็กเสียง…</string>
     <string name="status_muxing">กำลังรวมภาพและเสียงในเครื่อง…</string>
     <string name="status_saving">กำลังบันทึกลงคลังเครื่อง…</string>
@@ -45,8 +47,8 @@
     <string name="tip_share_desc">กดแชร์จากแอพ YouTube, TikTok หรือ Instagram แล้วเลือก ClipVault เพื่อดึงลิงก์อัตโนมัติ</string>
 
     <!-- Library Screen -->
-    <string name="library_title">คลังวิดีโอในเครื่อง</string>
-    <string name="library_empty_title">ยังไม่มีวิดีโอที่ดาวน์โหลด</string>
+    <string name="library_title">คลังสื่อในเครื่อง</string>
+    <string name="library_empty_title">ยังไม่มีไฟล์ที่ดาวน์โหลด</string>
     <string name="library_empty_subtitle">วางลิงก์จาก YouTube, TikTok หรือ Instagram เพื่อเริ่มบันทึกเก็บไว้ดูแบบออฟไลน์</string>
     <string name="filter_all">ทั้งหมด</string>
     <string name="filter_audio">เสียง</string>
@@ -55,7 +57,7 @@
     <string name="action_open_external">เปิดด้วยแอพอื่น</string>
     <string name="action_delete">ลบ</string>
     <string name="delete_dialog_title">ลบไฟล์ออกจากเครื่อง?</string>
-    <string name="delete_dialog_message">ไฟล์วิดีโอนี้จะถูกลบออกจากคลังและพื้นที่เก็บข้อมูลในเครื่องของคุณ</string>
+    <string name="delete_dialog_message">ไฟล์นี้จะถูกลบออกจากคลังและพื้นที่เก็บข้อมูลในเครื่องของคุณ</string>
     <string name="action_confirm_delete">ลบไฟล์</string>
 
     <!-- Settings Screen -->
@@ -69,6 +71,7 @@
     <string name="settings_autopaste_subtitle">แสดงปุ่มวางลิงก์ด่วนเมื่อคัดลอกลิงก์วิดีโอมา</string>
     <string name="settings_storage_title">ตำแหน่งบันทึกไฟล์</string>
     <string name="settings_storage_video">วิดีโอ: Movies/ClipVault (แสดงในแกลเลอรีอัตโนมัติ)</string>
+    <string name="settings_storage_image">รูปภาพ: Pictures/ClipVault (แสดงในแกลเลอรีอัตโนมัติ)</string>
     <string name="settings_storage_audio">เสียง: Music/ClipVault</string>
     <string name="settings_engine_title">เอนจินประมวลผลในเครื่อง</string>
     <string name="settings_engine_desc">ถอดรหัสสตรีมและรวมภาพ+เสียง (MP4 + AAC) ด้วย Android MediaMuxer ในเครื่องโดยตรง ไม่ต้องผ่านเซิร์ฟเวอร์กลาง</string>

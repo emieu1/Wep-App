@@ -29,8 +29,9 @@ class WebViewMediaExtractor(private val context: Context) {
     @SuppressLint("SetJavaScriptEnabled")
     suspend fun extractInstagram(sourceUrl: String, shortcode: String): ExtractedMedia? {
         val targetUrls = listOf(
+            "https://www.instagram.com/p/$shortcode/embed/captioned/",
             "https://www.instagram.com/reel/$shortcode/embed/captioned/",
-            "https://www.instagram.com/reel/$shortcode/"
+            "https://www.instagram.com/p/$shortcode/"
         )
 
         for (targetUrl in targetUrls) {
@@ -50,8 +51,8 @@ class WebViewMediaExtractor(private val context: Context) {
                 }
                 webView.loadUrl(targetUrl)
 
-                // Poll DOM for <video> src and metadata
-                for (attempt in 0 until 20) {
+                // Poll DOM for <video> src, <img> photos, and metadata
+                for (attempt in 0 until 18) {
                     delay(600L)
                     val jsResult = evalJs(
                         webView,
@@ -60,12 +61,16 @@ class WebViewMediaExtractor(private val context: Context) {
                             var vids = Array.from(document.querySelectorAll('video'))
                                 .map(v => v.currentSrc || v.src || (v.querySelector('source') && v.querySelector('source').src) || '')
                                 .filter(u => u && u.startsWith('http'));
+                            var imgs = Array.from(document.querySelectorAll('img'))
+                                .map(im => im.src || '')
+                                .filter(u => u && u.startsWith('http') && (u.indexOf('cdninstagram.com') !== -1 || u.indexOf('fbcdn.net') !== -1) && u.indexOf('s150x150') === -1 && u.indexOf('profile_pic') === -1);
                             var titleEl = document.querySelector('meta[property="og:title"]');
-                            var imgEl = document.querySelector('meta[property="og:image"]') || document.querySelector('img');
+                            var imgEl = document.querySelector('meta[property="og:image"]');
                             return JSON.stringify({
                                 videos: vids,
-                                title: titleEl ? titleEl.content : (document.title || 'Instagram Video'),
-                                thumb: imgEl ? (imgEl.content || imgEl.src || '') : ''
+                                images: imgs,
+                                title: titleEl ? titleEl.content : (document.title || 'Instagram Post'),
+                                thumb: imgEl ? (imgEl.content || '') : (imgs[0] || '')
                             });
                         })();
                         """.trimIndent()
@@ -79,6 +84,13 @@ class WebViewMediaExtractor(private val context: Context) {
                                 if (v.startsWith("http")) state.capturedVideoUrls.add(v)
                             }
                         }
+                        val imgs = obj?.optJSONArray("images")
+                        if (imgs != null) {
+                            for (i in 0 until imgs.length()) {
+                                val im = imgs.optString(i)
+                                if (im.startsWith("http")) state.capturedImageUrls.add(im)
+                            }
+                        }
                         val t = obj?.optString("title").orEmpty()
                         if (t.isNotBlank() && t != "Instagram") state.title = t
                         val th = obj?.optString("thumb").orEmpty()
@@ -88,18 +100,22 @@ class WebViewMediaExtractor(private val context: Context) {
                     if (state.capturedVideoUrls.isNotEmpty()) {
                         break
                     }
+                    if (attempt >= 8 && state.capturedImageUrls.isNotEmpty()) {
+                        break
+                    }
                 }
             }
 
             val videoUrls = result.capturedVideoUrls.distinct()
-            if (videoUrls.isNotEmpty()) {
+            val imageUrls = result.capturedImageUrls.distinct()
+            if (videoUrls.isNotEmpty() || imageUrls.isNotEmpty()) {
                 val cookies = runCatching { CookieManager.getInstance().getCookie(targetUrl) }.getOrNull()
                 val headers = buildMap {
                     put("User-Agent", mobileUa)
                     put("Referer", "https://www.instagram.com/")
                     if (!cookies.isNullOrBlank()) put("Cookie", cookies)
                 }
-                val options = videoUrls.mapIndexed { idx, vUrl ->
+                val videoOptions = videoUrls.mapIndexed { idx, vUrl ->
                     QualityOption(
                         id = "ig_wv_$idx",
                         label = if (idx == 0) "HD ต้นฉบับ (MP4)" else "สตรีมสำรอง #${idx + 1} (MP4)",
@@ -111,14 +127,29 @@ class WebViewMediaExtractor(private val context: Context) {
                         requestHeaders = headers
                     )
                 }
+                val imageOptions = imageUrls.mapIndexed { idx, imgUrl ->
+                    val isWebp = imgUrl.substringBefore('?').lowercase().endsWith(".webp")
+                    QualityOption(
+                        id = "ig_wv_img_$idx",
+                        label = if (imageUrls.size == 1) "รูปภาพต้นฉบับ" else "รูปที่ ${idx + 1} (ต้นฉบับ)",
+                        resolutionHeight = 1080,
+                        mimeType = if (isWebp) "image/webp" else "image/jpeg",
+                        fileExtension = if (isWebp) "webp" else "jpg",
+                        videoUrl = imgUrl,
+                        isImage = true,
+                        badgeText = "ภาพต้นฉบับ",
+                        requestHeaders = headers
+                    )
+                }
                 return ExtractedMedia(
                     sourceUrl = sourceUrl,
                     platform = MediaPlatform.INSTAGRAM,
-                    title = result.title?.takeIf { it.isNotBlank() } ?: "Instagram Video",
+                    title = result.title?.takeIf { it.isNotBlank() } ?: "Instagram Post",
                     author = "Instagram",
-                    thumbnailUrl = result.thumb,
-                    videoQualities = options,
-                    audioQualities = emptyList()
+                    thumbnailUrl = result.thumb ?: imageUrls.firstOrNull(),
+                    videoQualities = videoOptions,
+                    audioQualities = emptyList(),
+                    imageQualities = imageOptions
                 )
             }
         }
@@ -393,6 +424,7 @@ class WebViewMediaExtractor(private val context: Context) {
 
     private class SessionState {
         val capturedVideoUrls = mutableListOf<String>()
+        val capturedImageUrls = mutableListOf<String>()
         var title: String? = null
         var author: String? = null
         var thumb: String? = null
@@ -462,15 +494,46 @@ class WebViewMediaExtractor(private val context: Context) {
         val author = authorObj?.optString("nickname")?.ifBlank {
             authorObj.optString("uniqueId")
         } ?: "TikTok Creator"
-        val videoObj = itemStruct.optJSONObject("video") ?: return null
-        val duration = videoObj.optLong("duration", 0L)
-        val cover = videoObj.optString("originCover").ifBlank { videoObj.optString("cover") }
-            .takeIf { it.isNotBlank() }
+        val videoObj = itemStruct.optJSONObject("video")
+        val duration = videoObj?.optLong("duration", 0L) ?: 0L
+        var cover = videoObj?.optString("originCover")?.ifBlank { videoObj.optString("cover") }
+            ?.takeIf { it.isNotBlank() }
+
+        val imageOptions = mutableListOf<QualityOption>()
+        val imagesArr = itemStruct.optJSONObject("imagePost")?.optJSONArray("images")
+        if (imagesArr != null && imagesArr.length() > 0) {
+            for (i in 0 until imagesArr.length()) {
+                val imgItem = imagesArr.optJSONObject(i) ?: continue
+                val urlList = imgItem.optJSONObject("imageURL")?.optJSONArray("urlList") ?: continue
+                val imgUrl = (0 until urlList.length())
+                    .mapNotNull { urlList.optString(it).takeIf { u -> u.startsWith("http") } }
+                    .firstOrNull { u -> u.contains(".jpeg", true) || u.contains(".jpg", true) }
+                    ?: (0 until urlList.length())
+                        .mapNotNull { urlList.optString(it).takeIf { u -> u.startsWith("http") } }
+                        .firstOrNull()
+                    ?: continue
+                if (cover == null) cover = imgUrl
+                val isWebp = imgUrl.substringBefore('?').lowercase().endsWith(".webp")
+                imageOptions.add(
+                    QualityOption(
+                        id = "tt_wv_img_$i",
+                        label = "รูปที่ ${i + 1} (ต้นฉบับ)",
+                        resolutionHeight = 1080,
+                        mimeType = if (isWebp) "image/webp" else "image/jpeg",
+                        fileExtension = if (isWebp) "webp" else "jpg",
+                        videoUrl = imgUrl,
+                        isImage = true,
+                        badgeText = "ไร้ลายน้ำ",
+                        requestHeaders = headers
+                    )
+                )
+            }
+        }
 
         val videoOptions = mutableListOf<QualityOption>()
         val seen = mutableSetOf<Int>()
-        val bitrateInfo = videoObj.optJSONArray("bitrateInfo")
-        if (bitrateInfo != null) {
+        val bitrateInfo = videoObj?.optJSONArray("bitrateInfo")
+        if (bitrateInfo != null && imageOptions.isEmpty()) {
             for (i in 0 until bitrateInfo.length()) {
                 val item = bitrateInfo.optJSONObject(i) ?: continue
                 val playAddr = item.optJSONObject("PlayAddr") ?: continue
@@ -504,7 +567,7 @@ class WebViewMediaExtractor(private val context: Context) {
                 )
             }
         }
-        if (videoOptions.isEmpty()) return null
+        if (videoOptions.isEmpty() && imageOptions.isEmpty()) return null
 
         val audioOptions = mutableListOf<QualityOption>()
         val musicUrl = itemStruct.optJSONObject("music")?.optString("playUrl")
@@ -532,7 +595,8 @@ class WebViewMediaExtractor(private val context: Context) {
             durationSeconds = duration,
             thumbnailUrl = cover,
             videoQualities = videoOptions.sortedByDescending { it.resolutionHeight },
-            audioQualities = audioOptions
+            audioQualities = audioOptions,
+            imageQualities = imageOptions
         )
     }
 

@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Refresh
@@ -108,6 +109,7 @@ fun DownloadScreen(
     onSelectQualityTab: (QualityTab) -> Unit,
     onSelectQualityOption: (String) -> Unit,
     onStartDownload: () -> Unit,
+    onDownloadAllImages: () -> Unit = {},
     onCancelDownload: (Long) -> Unit,
     onRetryFailed: (DownloadRecordEntity) -> Unit,
     modifier: Modifier = Modifier
@@ -202,7 +204,8 @@ fun DownloadScreen(
                             state = state,
                             onSelectTab = onSelectQualityTab,
                             onSelectOption = onSelectQualityOption,
-                            onStartDownload = onStartDownload
+                            onStartDownload = onStartDownload,
+                            onDownloadAllImages = onDownloadAllImages
                         )
                     }
                     ExtractionUiState.Idle -> {
@@ -630,7 +633,8 @@ private fun ExtractedMediaQualityCard(
     state: ExtractionUiState.Success,
     onSelectTab: (QualityTab) -> Unit,
     onSelectOption: (String) -> Unit,
-    onStartDownload: () -> Unit
+    onStartDownload: () -> Unit,
+    onDownloadAllImages: () -> Unit = {}
 ) {
     val media = state.media
     val selectedQuality = state.selectedQuality
@@ -738,8 +742,14 @@ private fun ExtractedMediaQualityCard(
                     )
                 }
 
-                // Segmented Video / Audio Switcher
-                if (media.videoQualities.isNotEmpty() && media.audioQualities.isNotEmpty()) {
+                // Segmented Video / Image / Audio Switcher
+                val availableTabCount = listOf(
+                    media.videoQualities.isNotEmpty(),
+                    media.imageQualities.isNotEmpty(),
+                    media.audioQualities.isNotEmpty()
+                ).count { it }
+
+                if (availableTabCount >= 2) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -748,30 +758,54 @@ private fun ExtractedMediaQualityCard(
                             .padding(4.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        QualityTabPill(
-                            label = stringResource(R.string.tab_video),
-                            icon = Icons.Filled.HighQuality,
-                            selected = state.selectedTab == QualityTab.VIDEO,
-                            onClick = { onSelectTab(QualityTab.VIDEO) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("tab_video_quality")
-                        )
-                        QualityTabPill(
-                            label = stringResource(R.string.tab_audio),
-                            icon = Icons.Filled.Audiotrack,
-                            selected = state.selectedTab == QualityTab.AUDIO,
-                            onClick = { onSelectTab(QualityTab.AUDIO) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("tab_audio_quality")
-                        )
+                        if (media.videoQualities.isNotEmpty()) {
+                            QualityTabPill(
+                                label = stringResource(R.string.tab_video),
+                                icon = Icons.Filled.HighQuality,
+                                selected = state.selectedTab == QualityTab.VIDEO,
+                                onClick = { onSelectTab(QualityTab.VIDEO) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("tab_video_quality")
+                            )
+                        }
+                        if (media.imageQualities.isNotEmpty()) {
+                            val imgTabLabel = if (media.imageQualities.size > 1) {
+                                "${stringResource(R.string.tab_image)} (${media.imageQualities.size})"
+                            } else {
+                                stringResource(R.string.tab_image)
+                            }
+                            QualityTabPill(
+                                label = imgTabLabel,
+                                icon = Icons.Filled.Image,
+                                selected = state.selectedTab == QualityTab.IMAGE,
+                                onClick = { onSelectTab(QualityTab.IMAGE) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("tab_image_quality")
+                            )
+                        }
+                        if (media.audioQualities.isNotEmpty()) {
+                            QualityTabPill(
+                                label = stringResource(R.string.tab_audio),
+                                icon = Icons.Filled.Audiotrack,
+                                selected = state.selectedTab == QualityTab.AUDIO,
+                                onClick = { onSelectTab(QualityTab.AUDIO) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("tab_audio_quality")
+                            )
+                        }
                     }
                 }
 
                 // Selectable Quality List
                 Text(
-                    text = stringResource(R.string.quality_section_title),
+                    text = if (state.selectedTab == QualityTab.IMAGE) {
+                        "เลือกรูปภาพที่ต้องการบันทึก"
+                    } else {
+                        stringResource(R.string.quality_section_title)
+                    },
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -817,6 +851,29 @@ private fun ExtractedMediaQualityCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+
+                // Batch Download All Images CTA (for IG carousels & TikTok photo slideshows)
+                if (state.selectedTab == QualityTab.IMAGE && media.imageQualities.size > 1) {
+                    FilledTonalButton(
+                        onClick = onDownloadAllImages,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("download_all_images_button"),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Image,
+                            contentDescription = null,
+                            modifier = Modifier.size(19.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "${stringResource(R.string.action_download_all_images)} (${media.imageQualities.size} รูป)",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
             }
         }
     }
@@ -850,13 +907,15 @@ private fun QualityTabPill(
                 imageVector = icon,
                 contentDescription = null,
                 tint = fg,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(17.dp)
             )
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(5.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
-                color = fg
+                color = fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -901,6 +960,18 @@ private fun QualityOptionRow(
             tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(22.dp)
         )
+
+        if (option.isImage) {
+            AsyncImage(
+                model = option.videoUrl,
+                contentDescription = option.label,
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentScale = ContentScale.Crop
+            )
+        }
 
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(

@@ -25,21 +25,22 @@ class MediaStoreSaver(private val context: Context) {
         desiredBaseName: String,
         extension: String,
         mimeType: String,
-        isAudioOnly: Boolean
+        isAudioOnly: Boolean,
+        isImage: Boolean = false
     ): SavedFileResult = withContext(Dispatchers.IO) {
         val timestamp = System.currentTimeMillis() % 100000
         val fileName = "${desiredBaseName}_$timestamp.$extension"
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val collection = if (isAudioOnly) {
-                MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-            } else {
-                MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val collection = when {
+                isImage -> MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                isAudioOnly -> MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                else -> MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
             }
-            val relativePath = if (isAudioOnly) {
-                "${Environment.DIRECTORY_MUSIC}/ClipVault"
-            } else {
-                "${Environment.DIRECTORY_MOVIES}/ClipVault"
+            val relativePath = when {
+                isImage -> "${Environment.DIRECTORY_PICTURES}/ClipVault"
+                isAudioOnly -> "${Environment.DIRECTORY_MUSIC}/ClipVault"
+                else -> "${Environment.DIRECTORY_MOVIES}/ClipVault"
             }
 
             val values = ContentValues().apply {
@@ -75,7 +76,11 @@ class MediaStoreSaver(private val context: Context) {
                 throw e
             }
         } else {
-            val dirType = if (isAudioOnly) Environment.DIRECTORY_MUSIC else Environment.DIRECTORY_MOVIES
+            val dirType = when {
+                isImage -> Environment.DIRECTORY_PICTURES
+                isAudioOnly -> Environment.DIRECTORY_MUSIC
+                else -> Environment.DIRECTORY_MOVIES
+            }
             val targetDir = File(context.getExternalFilesDir(dirType), "ClipVault").apply { mkdirs() }
             val destFile = File(targetDir, fileName)
             sourceFile.copyTo(destFile, overwrite = true)

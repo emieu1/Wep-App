@@ -24,34 +24,34 @@ class TikTokExtractor(
     suspend fun extract(sourceUrl: String): Result<ExtractedMedia> = withContext(Dispatchers.IO) {
         val resolvedUrl = resolveRedirects(sourceUrl)
 
-        // Strategy 1: Direct on-device HTML rehydration JSON parsing (gives full bitrateInfo quality list!)
+        // Strategy 1: Direct on-device HTML rehydration JSON parsing (gives full bitrateInfo quality list + imagePost!)
         val directResult = runCatching { extractFromWebPage(resolvedUrl) }.getOrNull()
-        if (directResult != null && directResult.videoQualities.isNotEmpty()) {
+        if (directResult != null && (directResult.videoQualities.isNotEmpty() || directResult.imageQualities.isNotEmpty())) {
             return@withContext Result.success(directResult)
         }
 
-        // Strategy 2: Reliable TikWM POST JSON fallback for HD/SD no-watermark + MP3 audio
+        // Strategy 2: Reliable TikWM POST JSON fallback for HD/SD no-watermark + photo slideshow + MP3 audio
         val postFallback = runCatching { extractFromTikWmPost(resolvedUrl) }.getOrNull()
-        if (postFallback != null && (postFallback.videoQualities.isNotEmpty() || postFallback.audioQualities.isNotEmpty())) {
+        if (postFallback != null && (postFallback.videoQualities.isNotEmpty() || postFallback.imageQualities.isNotEmpty() || postFallback.audioQualities.isNotEmpty())) {
             return@withContext Result.success(postFallback)
         }
 
         // Strategy 3: TikWM GET fallback
         val getFallback = runCatching { extractFromTikWm(resolvedUrl) }.getOrNull()
-        if (getFallback != null && (getFallback.videoQualities.isNotEmpty() || getFallback.audioQualities.isNotEmpty())) {
+        if (getFallback != null && (getFallback.videoQualities.isNotEmpty() || getFallback.imageQualities.isNotEmpty() || getFallback.audioQualities.isNotEmpty())) {
             return@withContext Result.success(getFallback)
         }
 
         // Strategy 4: On-device WebView fallback (solves JS/CAPTCHA challenges with real cookies)
         if (webViewExtractor != null) {
             val wvResult = runCatching { webViewExtractor.extractTikTok(sourceUrl, resolvedUrl) }.getOrNull()
-            if (wvResult != null && (wvResult.videoQualities.isNotEmpty() || wvResult.audioQualities.isNotEmpty())) {
+            if (wvResult != null && (wvResult.videoQualities.isNotEmpty() || wvResult.imageQualities.isNotEmpty() || wvResult.audioQualities.isNotEmpty())) {
                 return@withContext Result.success(wvResult)
             }
         }
 
         Result.failure(
-            IllegalStateException("ไม่สามารถดึงข้อมูลวิดีโอจาก TikTok ได้ กรุณาตรวจสอบว่าวิดีโอเป็นสาธารณะ")
+            IllegalStateException("ไม่สามารถดึงข้อมูลวิดีโอหรือรูปภาพจาก TikTok ได้ กรุณาตรวจสอบว่าโพสต์เป็นสาธารณะ")
         )
     }
 
@@ -98,11 +98,11 @@ class TikTokExtractor(
                 authorObj.optString("uniqueId")
             } ?: "TikTok Creator"
 
-            val videoObj = itemStruct.optJSONObject("video") ?: return null
-            val duration = videoObj.optLong("duration", 0L)
-            val cover = videoObj.optString("originCover").ifBlank {
+            val videoObj = itemStruct.optJSONObject("video")
+            val duration = videoObj?.optLong("duration", 0L) ?: 0L
+            var cover = videoObj?.optString("originCover")?.ifBlank {
                 videoObj.optString("cover")
-            }.takeIf { it.isNotBlank() }
+            }?.takeIf { it.isNotBlank() }
 
             val downloadHeaders = buildMap {
                 put("User-Agent", desktopUa)
@@ -110,12 +110,49 @@ class TikTokExtractor(
                 if (cookies.isNotBlank()) put("Cookie", cookies)
             }
 
+            // Parse TikTok Photo Mode / Slideshow (imagePost.images)
+            val imageOptions = mutableListOf<QualityOption>()
+            val imagePost = itemStruct.optJSONObject("imagePost")
+            val imagesArr = imagePost?.optJSONArray("images")
+            if (imagesArr != null && imagesArr.length() > 0) {
+                for (i in 0 until imagesArr.length()) {
+                    val imgItem = imagesArr.optJSONObject(i) ?: continue
+                    val urlList = imgItem.optJSONObject("imageURL")?.optJSONArray("urlList") ?: continue
+                    val imgUrl = (0 until urlList.length())
+                        .mapNotNull { urlList.optString(it).takeIf { u -> u.startsWith("http") } }
+                        .firstOrNull { u -> u.contains(".jpeg", true) || u.contains(".jpg", true) }
+                        ?: (0 until urlList.length())
+                            .mapNotNull { urlList.optString(it).takeIf { u -> u.startsWith("http") } }
+                            .firstOrNull()
+                        ?: continue
+
+                    if (cover == null) cover = imgUrl
+                    val imgW = imgItem.optInt("imageWidth", 0)
+                    val imgH = imgItem.optInt("imageHeight", 0)
+                    val dimsLabel = if (imgW > 0 && imgH > 0) "${imgW}×${imgH}" else "ต้นฉบับ"
+                    val isWebp = imgUrl.substringBefore('?').lowercase().endsWith(".webp")
+                    imageOptions.add(
+                        QualityOption(
+                            id = "tt_img_$i",
+                            label = "รูปที่ ${i + 1} ($dimsLabel)",
+                            resolutionHeight = maxOf(imgH, imgW, 1080),
+                            mimeType = if (isWebp) "image/webp" else "image/jpeg",
+                            fileExtension = if (isWebp) "webp" else "jpg",
+                            videoUrl = imgUrl,
+                            isImage = true,
+                            badgeText = "ไร้ลายน้ำ",
+                            requestHeaders = downloadHeaders
+                        )
+                    )
+                }
+            }
+
             val videoOptions = mutableListOf<QualityOption>()
             val seenHeights = mutableSetOf<Int>()
 
             // Parse bitrateInfo for multi-quality selection (e.g. 1080p, 720p, 540p)
-            val bitrateInfo = videoObj.optJSONArray("bitrateInfo")
-            if (bitrateInfo != null) {
+            val bitrateInfo = videoObj?.optJSONArray("bitrateInfo")
+            if (bitrateInfo != null && imageOptions.isEmpty()) {
                 for (i in 0 until bitrateInfo.length()) {
                     val item = bitrateInfo.optJSONObject(i) ?: continue
                     val playAddr = item.optJSONObject("PlayAddr") ?: continue
@@ -153,7 +190,7 @@ class TikTokExtractor(
                 }
             }
 
-            if (videoOptions.isEmpty()) {
+            if (videoOptions.isEmpty() && imageOptions.isEmpty() && videoObj != null) {
                 val playUrl = videoObj.optString("playAddr").ifBlank { videoObj.optString("downloadAddr") }
                 if (playUrl.startsWith("http")) {
                     val tier = inferVerticalQualityTier(
@@ -195,7 +232,7 @@ class TikTokExtractor(
                 )
             }
 
-            if (videoOptions.isEmpty()) return null
+            if (videoOptions.isEmpty() && imageOptions.isEmpty()) return null
 
             return ExtractedMedia(
                 sourceUrl = url,
@@ -205,7 +242,8 @@ class TikTokExtractor(
                 durationSeconds = duration,
                 thumbnailUrl = cover,
                 videoQualities = videoOptions.sortedByDescending { it.resolutionHeight },
-                audioQualities = audioOptions
+                audioQualities = audioOptions,
+                imageQualities = imageOptions
             )
         }
     }
@@ -260,60 +298,85 @@ class TikTokExtractor(
             val cover = normalizeTikWmUrl(data.optString("origin_cover").ifBlank { data.optString("cover") })
 
             val headers = mapOf("User-Agent" to desktopUa)
+            val imageOptions = mutableListOf<QualityOption>()
+            val imagesArr = data.optJSONArray("images")
+            if (imagesArr != null && imagesArr.length() > 0) {
+                for (i in 0 until imagesArr.length()) {
+                    val imgUrl = normalizeTikWmUrl(imagesArr.optString(i)) ?: continue
+                    val isWebp = imgUrl.substringBefore('?').lowercase().endsWith(".webp")
+                    imageOptions.add(
+                        QualityOption(
+                            id = "tt_wm_img_$i",
+                            label = "รูปที่ ${i + 1} (ต้นฉบับ)",
+                            resolutionHeight = 1080,
+                            mimeType = if (isWebp) "image/webp" else "image/jpeg",
+                            fileExtension = if (isWebp) "webp" else "jpg",
+                            videoUrl = imgUrl,
+                            isImage = true,
+                            badgeText = "ไร้ลายน้ำ",
+                            requestHeaders = headers
+                        )
+                    )
+                }
+            }
+
             val videoOptions = mutableListOf<QualityOption>()
+            val isPhotoSlideshow = imageOptions.isNotEmpty() && duration == 0L
 
-            val hdPlay = normalizeTikWmUrl(data.optString("hdplay"))
-            val hdSize = data.optLong("hd_size", -1L).takeIf { it > 0 }
-            if (hdPlay != null) {
-                videoOptions.add(
-                    QualityOption(
-                        id = "tt_wm_hd",
-                        label = "1080p Full HD",
-                        resolutionHeight = 1080,
-                        mimeType = "video/mp4",
-                        fileExtension = "mp4",
-                        fileSizeBytes = hdSize,
-                        videoUrl = hdPlay,
-                        badgeText = "HD ไร้ลายน้ำ",
-                        requestHeaders = headers
+            if (!isPhotoSlideshow) {
+                val hdPlay = normalizeTikWmUrl(data.optString("hdplay"))
+                val hdSize = data.optLong("hd_size", -1L).takeIf { it > 0 }
+                if (hdPlay != null && !hdPlay.substringBefore('?').endsWith(".mp3", ignoreCase = true)) {
+                    videoOptions.add(
+                        QualityOption(
+                            id = "tt_wm_hd",
+                            label = "1080p Full HD",
+                            resolutionHeight = 1080,
+                            mimeType = "video/mp4",
+                            fileExtension = "mp4",
+                            fileSizeBytes = hdSize,
+                            videoUrl = hdPlay,
+                            badgeText = "HD ไร้ลายน้ำ",
+                            requestHeaders = headers
+                        )
                     )
-                )
-            }
+                }
 
-            val sdPlay = normalizeTikWmUrl(data.optString("play"))
-            val sdSize = data.optLong("size", -1L).takeIf { it > 0 }
-            if (sdPlay != null && sdPlay != hdPlay) {
-                videoOptions.add(
-                    QualityOption(
-                        id = "tt_wm_sd",
-                        label = "720p HD (มาตรฐาน)",
-                        resolutionHeight = 720,
-                        mimeType = "video/mp4",
-                        fileExtension = "mp4",
-                        fileSizeBytes = sdSize,
-                        videoUrl = sdPlay,
-                        badgeText = "ไร้ลายน้ำ",
-                        requestHeaders = headers
+                val sdPlay = normalizeTikWmUrl(data.optString("play"))
+                val sdSize = data.optLong("size", -1L).takeIf { it > 0 }
+                if (sdPlay != null && sdPlay != hdPlay && !sdPlay.substringBefore('?').endsWith(".mp3", ignoreCase = true)) {
+                    videoOptions.add(
+                        QualityOption(
+                            id = "tt_wm_sd",
+                            label = "720p HD (มาตรฐาน)",
+                            resolutionHeight = 720,
+                            mimeType = "video/mp4",
+                            fileExtension = "mp4",
+                            fileSizeBytes = sdSize,
+                            videoUrl = sdPlay,
+                            badgeText = "ไร้ลายน้ำ",
+                            requestHeaders = headers
+                        )
                     )
-                )
-            }
+                }
 
-            val wmPlay = normalizeTikWmUrl(data.optString("wmplay"))
-            val wmSize = data.optLong("wm_size", -1L).takeIf { it > 0 }
-            if (wmPlay != null) {
-                videoOptions.add(
-                    QualityOption(
-                        id = "tt_wm_orig",
-                        label = "540p (ต้นฉบับมีลายน้ำ)",
-                        resolutionHeight = 540,
-                        mimeType = "video/mp4",
-                        fileExtension = "mp4",
-                        fileSizeBytes = wmSize,
-                        videoUrl = wmPlay,
-                        badgeText = "ต้นฉบับ",
-                        requestHeaders = headers
+                val wmPlay = normalizeTikWmUrl(data.optString("wmplay"))
+                val wmSize = data.optLong("wm_size", -1L).takeIf { it > 0 }
+                if (wmPlay != null && !wmPlay.substringBefore('?').endsWith(".mp3", ignoreCase = true)) {
+                    videoOptions.add(
+                        QualityOption(
+                            id = "tt_wm_orig",
+                            label = "540p (ต้นฉบับมีลายน้ำ)",
+                            resolutionHeight = 540,
+                            mimeType = "video/mp4",
+                            fileExtension = "mp4",
+                            fileSizeBytes = wmSize,
+                            videoUrl = wmPlay,
+                            badgeText = "ต้นฉบับ",
+                            requestHeaders = headers
+                        )
                     )
-                )
+                }
             }
 
             val audioOptions = mutableListOf<QualityOption>()
@@ -340,9 +403,10 @@ class TikTokExtractor(
                 title = title,
                 author = author,
                 durationSeconds = duration,
-                thumbnailUrl = cover,
+                thumbnailUrl = cover ?: imageOptions.firstOrNull()?.videoUrl,
                 videoQualities = videoOptions,
-                audioQualities = audioOptions
+                audioQualities = audioOptions,
+                imageQualities = imageOptions
             )
     }
 

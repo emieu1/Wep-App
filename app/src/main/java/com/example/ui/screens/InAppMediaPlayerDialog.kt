@@ -112,15 +112,22 @@ fun InAppMediaPlayerDialog(
                     }
                 }
 
-                // Native Video/Audio Playback Surface
+                // Native Video/Audio Playback or Image Preview Surface
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aspectRatio(16f / 9f)
+                        .aspectRatio(if (record.isImage) 4f / 5f else 16f / 9f)
                         .background(Color.Black),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (mediaUri != null) {
+                    if (record.isImage) {
+                        AsyncImage(
+                            model = mediaUri ?: record.thumbnailUrl,
+                            contentDescription = record.title,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Fit
+                        )
+                    } else if (mediaUri != null) {
                         AndroidView(
                             modifier = Modifier.fillMaxSize(),
                             factory = { ctx ->

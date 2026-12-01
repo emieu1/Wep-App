@@ -272,6 +272,7 @@ private fun ClipVaultApp(
                             onSelectQualityTab = viewModel::selectQualityTab,
                             onSelectQualityOption = viewModel::selectQualityOption,
                             onStartDownload = viewModel::startSelectedDownload,
+                            onDownloadAllImages = viewModel::startDownloadAllImages,
                             onCancelDownload = viewModel::cancelDownload,
                             onRetryFailed = viewModel::retryFromFailedRecord
                         )

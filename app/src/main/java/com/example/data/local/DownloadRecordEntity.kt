@@ -30,4 +30,7 @@ data class DownloadRecordEntity(
 
     val statusEnum: DownloadStatus
         get() = runCatching { DownloadStatus.valueOf(status) }.getOrDefault(DownloadStatus.FAILED)
+
+    val isImage: Boolean
+        get() = mimeType.startsWith("image/", ignoreCase = true)
 }

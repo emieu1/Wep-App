@@ -37,6 +37,7 @@ data class QualityOption(
     val videoUrl: String,
     val audioUrl: String? = null,
     val isAudioOnly: Boolean = false,
+    val isImage: Boolean = false,
     val requiresMuxing: Boolean = false,
     val badgeText: String? = null,
     val requestHeaders: Map<String, String> = emptyMap()
@@ -50,7 +51,8 @@ data class ExtractedMedia(
     val durationSeconds: Long = 0L,
     val thumbnailUrl: String? = null,
     val videoQualities: List<QualityOption>,
-    val audioQualities: List<QualityOption>
+    val audioQualities: List<QualityOption>,
+    val imageQualities: List<QualityOption> = emptyList()
 )
 
 data class DownloadProgressState(

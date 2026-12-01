@@ -33,6 +33,7 @@ enum class AppDestination {
 
 enum class QualityTab {
     VIDEO,
+    IMAGE,
     AUDIO
 }
 
@@ -41,6 +42,7 @@ enum class LibraryFilter(val label: String) {
     YOUTUBE("YouTube"),
     TIKTOK("TikTok"),
     INSTAGRAM("Instagram"),
+    IMAGE("รูปภาพ"),
     AUDIO("เสียงเท่านั้น")
 }
 
@@ -53,7 +55,11 @@ sealed interface ExtractionUiState {
         val selectedQualityId: String
     ) : ExtractionUiState {
         val currentOptions: List<QualityOption>
-            get() = if (selectedTab == QualityTab.VIDEO) media.videoQualities else media.audioQualities
+            get() = when (selectedTab) {
+                QualityTab.VIDEO -> media.videoQualities
+                QualityTab.IMAGE -> media.imageQualities
+                QualityTab.AUDIO -> media.audioQualities
+            }
 
         val selectedQuality: QualityOption?
             get() = currentOptions.firstOrNull { it.id == selectedQualityId }
@@ -83,6 +89,7 @@ data class ClipVaultUiState(
             LibraryFilter.YOUTUBE -> completedDownloads.filter { it.platformEnum == MediaPlatform.YOUTUBE && !it.isAudioOnly }
             LibraryFilter.TIKTOK -> completedDownloads.filter { it.platformEnum == MediaPlatform.TIKTOK && !it.isAudioOnly }
             LibraryFilter.INSTAGRAM -> completedDownloads.filter { it.platformEnum == MediaPlatform.INSTAGRAM && !it.isAudioOnly }
+            LibraryFilter.IMAGE -> completedDownloads.filter { it.isImage }
             LibraryFilter.AUDIO -> completedDownloads.filter { it.isAudioOnly }
         }
 
@@ -248,15 +255,15 @@ class ClipVaultViewModel(application: Application) : AndroidViewModel(applicatio
             result.fold(
                 onSuccess = { media ->
                     val preferredHeight = uiState.value.preferences.preferredQualityHeight
-                    val initialTab = if (media.videoQualities.isNotEmpty()) {
-                        QualityTab.VIDEO
-                    } else {
-                        QualityTab.AUDIO
+                    val initialTab = when {
+                        media.videoQualities.isNotEmpty() -> QualityTab.VIDEO
+                        media.imageQualities.isNotEmpty() -> QualityTab.IMAGE
+                        else -> QualityTab.AUDIO
                     }
-                    val options = if (initialTab == QualityTab.VIDEO) {
-                        media.videoQualities
-                    } else {
-                        media.audioQualities
+                    val options = when (initialTab) {
+                        QualityTab.VIDEO -> media.videoQualities
+                        QualityTab.IMAGE -> media.imageQualities
+                        QualityTab.AUDIO -> media.audioQualities
                     }
                     val bestMatch = pickPreferredQuality(options, preferredHeight)
                     _localState.update {
@@ -273,7 +280,7 @@ class ClipVaultViewModel(application: Application) : AndroidViewModel(applicatio
                     _localState.update {
                         it.copy(
                             extractionState = ExtractionUiState.Error(
-                                err.message ?: "ไม่สามารถดึงข้อมูลวิดีโอจากลิงก์นี้ได้"
+                                err.message ?: "ไม่สามารถดึงข้อมูลวิดีโอหรือรูปภาพจากลิงก์นี้ได้"
                             )
                         )
                     }
@@ -284,10 +291,10 @@ class ClipVaultViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun selectQualityTab(tab: QualityTab) {
         val current = _localState.value.extractionState as? ExtractionUiState.Success ?: return
-        val options = if (tab == QualityTab.VIDEO) {
-            current.media.videoQualities
-        } else {
-            current.media.audioQualities
+        val options = when (tab) {
+            QualityTab.VIDEO -> current.media.videoQualities
+            QualityTab.IMAGE -> current.media.imageQualities
+            QualityTab.AUDIO -> current.media.audioQualities
         }
         if (options.isEmpty()) return
         val preferred = pickPreferredQuality(options, uiState.value.preferences.preferredQualityHeight)
@@ -314,6 +321,18 @@ class ClipVaultViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             downloadRepository.startDownload(state.media, quality)
             _events.emit("เริ่มดาวน์โหลด ${quality.label} ลงเครื่องแล้ว")
+        }
+    }
+
+    fun startDownloadAllImages() {
+        val state = _localState.value.extractionState as? ExtractionUiState.Success ?: return
+        val images = state.media.imageQualities
+        if (images.isEmpty()) return
+        viewModelScope.launch {
+            images.forEach { img ->
+                downloadRepository.startDownload(state.media, img)
+            }
+            _events.emit("เริ่มดาวน์โหลดรูปภาพทั้งหมด ${images.size} รูปลงเครื่องแล้ว")
         }
     }
 
@@ -403,7 +422,7 @@ class ClipVaultViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun pickPreferredQuality(options: List<QualityOption>, preferredHeight: Int): QualityOption? {
         if (options.isEmpty()) return null
-        if (options.first().isAudioOnly) return options.first()
+        if (options.first().isAudioOnly || options.first().isImage) return options.first()
         // Pick exact match or closest lower/equal resolution, otherwise highest available
         return options.firstOrNull { it.resolutionHeight == preferredHeight }
             ?: options.filter { it.resolutionHeight <= preferredHeight }.maxByOrNull { it.resolutionHeight }

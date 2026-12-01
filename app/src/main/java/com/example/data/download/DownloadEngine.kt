@@ -49,9 +49,12 @@ class DownloadEngine(
             val tempFiles = mutableListOf<File>()
 
             try {
-                val safeBaseName = UrlParser.sanitizeFileName(
-                    "${media.title}_${quality.resolutionHeight.takeIf { it > 0 }?.let { "${it}p" } ?: "audio"}"
-                )
+                val nameSuffix = when {
+                    quality.isImage -> "img"
+                    quality.resolutionHeight > 0 -> "${quality.resolutionHeight}p"
+                    else -> "audio"
+                }
+                val safeBaseName = UrlParser.sanitizeFileName("${media.title}_$nameSuffix")
 
                 val finalSourceFile: File = if (quality.requiresMuxing && !quality.audioUrl.isNullOrBlank()) {
                     val tempVideo = File(workDir, "video_$recordId.mp4").also { tempFiles.add(it) }
@@ -120,14 +123,15 @@ class DownloadEngine(
                     tempMedia
                 }
 
-                // Phase 4: Save to device MediaStore (Gallery / Music)
+                // Phase 4: Save to device MediaStore (Gallery / Pictures / Music)
                 updatePhase(recordId, DownloadStatus.SAVING, 0.97f)
                 val saved = mediaStoreSaver.saveToDeviceStorage(
                     sourceFile = finalSourceFile,
                     desiredBaseName = safeBaseName,
                     extension = quality.fileExtension,
                     mimeType = quality.mimeType,
-                    isAudioOnly = quality.isAudioOnly
+                    isAudioOnly = quality.isAudioOnly,
+                    isImage = quality.isImage
                 )
 
                 downloadDao.markCompleted(
