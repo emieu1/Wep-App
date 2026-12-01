@@ -26,13 +26,16 @@ class MediaExtractorOrchestrator(context: Context? = null) {
     private val instagramExtractor = InstagramExtractor(httpClient, webViewExtractor)
     private val twitterExtractor = TwitterExtractor(httpClient)
     private val facebookExtractor = FacebookExtractor(httpClient, webViewExtractor)
+    private val threadsExtractor = ThreadsExtractor(httpClient)
+    private val pinterestExtractor = PinterestExtractor(httpClient)
+    private val redditExtractor = RedditExtractor(httpClient)
 
     suspend fun extract(rawInput: String): Result<ExtractedMedia> {
         val url = UrlParser.extractFirstUrl(rawInput)
-            ?: return Result.failure(IllegalArgumentException("ไม่พบลิงก์ที่ถูกต้อง กรุณาวางลิงก์จาก YouTube, TikTok, Instagram, X หรือ Facebook"))
+            ?: return Result.failure(IllegalArgumentException("ไม่พบลิงก์ที่ถูกต้อง กรุณาวางลิงก์ที่รองรับ"))
 
         val platform = UrlParser.detectPlatform(url)
-            ?: return Result.failure(IllegalArgumentException("รองรับ YouTube, TikTok, Instagram, X (Twitter), Facebook หรือไฟล์วิดีโอโดยตรง"))
+            ?: return Result.failure(IllegalArgumentException("รองรับ YouTube, TikTok, IG, X, Facebook, Threads, Pinterest, Reddit"))
 
         return when (platform) {
             MediaPlatform.YOUTUBE -> youTubeExtractor.extract(url)
@@ -40,6 +43,9 @@ class MediaExtractorOrchestrator(context: Context? = null) {
             MediaPlatform.INSTAGRAM -> instagramExtractor.extract(url)
             MediaPlatform.TWITTER -> twitterExtractor.extract(url)
             MediaPlatform.FACEBOOK -> facebookExtractor.extract(url)
+            MediaPlatform.THREADS -> threadsExtractor.extract(url)
+            MediaPlatform.PINTEREST -> pinterestExtractor.extract(url)
+            MediaPlatform.REDDIT -> redditExtractor.extract(url)
             MediaPlatform.DIRECT -> extractDirectLink(url)
         }
     }

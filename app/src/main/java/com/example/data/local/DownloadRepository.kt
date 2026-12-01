@@ -37,7 +37,11 @@ class DownloadRepository(context: Context) {
         return extractorOrchestrator.extract(rawInput)
     }
 
-    suspend fun startDownload(media: ExtractedMedia, quality: QualityOption): Long {
+    suspend fun startDownload(
+        media: ExtractedMedia,
+        quality: QualityOption,
+        usePlatformSubfolder: Boolean = true
+    ): Long {
         val record = DownloadRecordEntity(
             sourceUrl = media.sourceUrl,
             platform = media.platform.name,
@@ -53,9 +57,44 @@ class DownloadRepository(context: Context) {
             status = DownloadStatus.QUEUED.name
         )
         val recordId = downloadDao.insert(record)
-        downloadEngine.enqueueDownload(recordId, media, quality)
+        val subfolder = if (usePlatformSubfolder) media.platform.displayName else null
+        downloadEngine.enqueueDownload(recordId, media, quality, subfolder)
         return recordId
     }
+
+    suspend fun toggleFavorite(record: DownloadRecordEntity) {
+        downloadDao.setFavorite(record.id, !record.isFavorite)
+    }
+
+    suspend fun togglePrivateVault(record: DownloadRecordEntity, usePlatformSubfolder: Boolean): Boolean {
+        val uri = record.savedUri ?: return false
+        return if (!record.isPrivate) {
+            val newUri = mediaStoreSaver.moveToPrivateVault(uri, record.fileName ?: "vault.${record.fileExtension}")
+            if (newUri != null) {
+                downloadDao.updatePrivateState(record.id, true, newUri)
+                true
+            } else false
+        } else {
+            val sub = if (usePlatformSubfolder) record.platformEnum.displayName else null
+            val restoredUri = mediaStoreSaver.restoreFromPrivateVault(
+                vaultUriString = uri,
+                fileName = record.fileName ?: "restored.${record.fileExtension}",
+                extension = record.fileExtension,
+                mimeType = record.mimeType,
+                isAudioOnly = record.isAudioOnly,
+                isImage = record.isImage,
+                subfolder = sub
+            )
+            if (restoredUri != null) {
+                downloadDao.updatePrivateState(record.id, false, restoredUri)
+                true
+            } else false
+        }
+    }
+
+    fun getCacheSizeBytes(): Long = mediaStoreSaver.calculateCacheSizeBytes()
+
+    suspend fun clearAppCache(): Long = mediaStoreSaver.clearAppCache()
 
     fun cancelDownload(recordId: Long) {
         downloadEngine.cancelDownload(recordId)

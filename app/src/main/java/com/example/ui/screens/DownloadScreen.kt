@@ -110,6 +110,8 @@ fun DownloadScreen(
     onSelectQualityOption: (String) -> Unit,
     onStartDownload: () -> Unit,
     onDownloadAllImages: () -> Unit = {},
+    onStartBatchDownload: () -> Unit = {},
+    onCopyCaption: (String) -> Unit = {},
     onCancelDownload: (Long) -> Unit,
     onRetryFailed: (DownloadRecordEntity) -> Unit,
     onDownloadUpdate: () -> Unit = {},
@@ -178,6 +180,9 @@ fun DownloadScreen(
                 HeroUrlInputCard(
                     urlInput = uiState.urlInput,
                     detectedPlatform = uiState.detectedPlatform,
+                    batchCount = uiState.detectedBatchUrls.size,
+                    isBatchDownloading = uiState.isBatchDownloading,
+                    isDuplicateUrl = uiState.isDuplicateInputUrl,
                     isLoading = uiState.extractionState is ExtractionUiState.Loading,
                     onUrlChange = onUrlChange,
                     onPasteClick = onPasteClick,
@@ -185,6 +190,10 @@ fun DownloadScreen(
                     onAnalyzeClick = {
                         focusManager.clearFocus()
                         onAnalyzeClick()
+                    },
+                    onStartBatchDownload = {
+                        focusManager.clearFocus()
+                        onStartBatchDownload()
                     }
                 )
             }
@@ -207,7 +216,8 @@ fun DownloadScreen(
                             onSelectTab = onSelectQualityTab,
                             onSelectOption = onSelectQualityOption,
                             onStartDownload = onStartDownload,
-                            onDownloadAllImages = onDownloadAllImages
+                            onDownloadAllImages = onDownloadAllImages,
+                            onCopyCaption = { onCopyCaption(state.media.title) }
                         )
                     }
                     ExtractionUiState.Idle -> {
@@ -504,11 +514,15 @@ private fun ClipboardSuggestionBanner(
 private fun HeroUrlInputCard(
     urlInput: String,
     detectedPlatform: MediaPlatform?,
+    batchCount: Int = 0,
+    isBatchDownloading: Boolean = false,
+    isDuplicateUrl: Boolean = false,
     isLoading: Boolean,
     onUrlChange: (String) -> Unit,
     onPasteClick: () -> Unit,
     onClearClick: () -> Unit,
-    onAnalyzeClick: () -> Unit
+    onAnalyzeClick: () -> Unit,
+    onStartBatchDownload: () -> Unit = {}
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -527,11 +541,11 @@ private fun HeroUrlInputCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "วางลิงก์วิดีโอหรือรูปภาพ",
+                    text = if (batchCount >= 2) "ตรวจพบ $batchCount ลิงก์พร้อมโหลด" else "วางลิงก์ (วางหลายลิงก์ได้)",
                     style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (batchCount >= 2) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (detectedPlatform != null) {
+                if (detectedPlatform != null && batchCount < 2) {
                     PlatformPill(platform = detectedPlatform)
                 }
             }
@@ -572,7 +586,8 @@ private fun HeroUrlInputCard(
                         }
                     }
                 },
-                singleLine = true,
+                singleLine = false,
+                maxLines = 4,
                 shape = RoundedCornerShape(18.dp),
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -584,6 +599,53 @@ private fun HeroUrlInputCard(
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onAnalyzeClick() })
             )
+
+            if (isDuplicateUrl && batchCount < 2) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f)
+                ) {
+                    Text(
+                        text = "คุณเคยดาวน์โหลดลิงก์นี้แล้วในคลังสื่อ",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                    )
+                }
+            }
+
+            if (batchCount >= 2) {
+                Button(
+                    onClick = onStartBatchDownload,
+                    enabled = !isBatchDownloading,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp),
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.secondary,
+                        contentColor = MaterialTheme.colorScheme.onSecondary
+                    )
+                ) {
+                    if (isBatchDownloading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onSecondary
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("กำลังเข้าคิว $batchCount ลิงก์…", style = MaterialTheme.typography.labelLarge)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(19.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("โหลดทั้งหมด $batchCount ลิงก์รวดเดียว", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -673,7 +735,10 @@ private fun MinimalIdleStrip() {
                     MediaPlatform.TIKTOK,
                     MediaPlatform.INSTAGRAM,
                     MediaPlatform.TWITTER,
-                    MediaPlatform.FACEBOOK
+                    MediaPlatform.FACEBOOK,
+                    MediaPlatform.THREADS,
+                    MediaPlatform.PINTEREST,
+                    MediaPlatform.REDDIT
                 ),
                 key = { it.name }
             ) { platform ->
@@ -681,7 +746,7 @@ private fun MinimalIdleStrip() {
             }
         }
         Text(
-            text = "วิดีโอ Full HD • รูปภาพอัลบั้ม • ไฟล์เสียง MP3 • บันทึกลงแกลเลอรีอัตโนมัติ",
+            text = "วิดีโอ Full HD • รูปภาพอัลบั้ม • ไฟล์เสียง MP3 • โหลดหลายลิงก์พร้อมกัน",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
         )
@@ -775,7 +840,8 @@ private fun ExtractedMediaQualityCard(
     onSelectTab: (QualityTab) -> Unit,
     onSelectOption: (String) -> Unit,
     onStartDownload: () -> Unit,
-    onDownloadAllImages: () -> Unit = {}
+    onDownloadAllImages: () -> Unit = {},
+    onCopyCaption: () -> Unit = {}
 ) {
     val media = state.media
     val selectedQuality = state.selectedQuality
@@ -836,6 +902,23 @@ private fun ExtractedMediaQualityCard(
                         .align(Alignment.TopStart)
                         .padding(12.dp)
                 )
+
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(12.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onCopyCaption),
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.65f)
+                ) {
+                    Text(
+                        text = "คัดลอกแคปชัน",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
 
                 val durationLabel = formatDuration(media.durationSeconds)
                 if (durationLabel.isNotBlank()) {

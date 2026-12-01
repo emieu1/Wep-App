@@ -6,6 +6,9 @@ enum class MediaPlatform(val displayName: String) {
     INSTAGRAM("Instagram"),
     TWITTER("X"),
     FACEBOOK("Facebook"),
+    THREADS("Threads"),
+    PINTEREST("Pinterest"),
+    REDDIT("Reddit"),
     DIRECT("Direct Link")
 }
 

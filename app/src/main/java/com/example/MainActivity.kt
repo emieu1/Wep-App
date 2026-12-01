@@ -109,7 +109,10 @@ class MainActivity : ComponentActivity() {
             ClipVaultTheme(darkTheme = isDark) {
                 ClipVaultApp(
                     viewModel = viewModel,
-                    onReadClipboard = { readClipboardText() }
+                    onReadClipboard = { readClipboardText() },
+                    onCopyToClipboard = { text -> copyToClipboard(text) },
+                    onRequestUnlockVault = { authenticateForPrivateVault() },
+                    onEnterPiP = { enterVideoPiP() }
                 )
             }
         }
@@ -125,11 +128,20 @@ class MainActivity : ComponentActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
             viewModel.updateClipboardSuggestion(readClipboardText())
+            viewModel.refreshCacheSize()
         }
     }
 
     private fun handleShareIntent(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+        if (intent == null) return
+        if (intent.action == com.example.service.ClipVaultTileService.ACTION_QUICK_PASTE) {
+            val clip = readClipboardText()
+            if (!clip.isNullOrBlank()) {
+                viewModel.applyUrlAndAnalyze(clip)
+            }
+            return
+        }
+        if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") {
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
             if (!sharedText.isNullOrBlank()) {
                 viewModel.handleIncomingSharedText(sharedText)
@@ -142,6 +154,61 @@ class MainActivity : ComponentActivity() {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
         }.getOrNull()
+    }
+
+    private fun copyToClipboard(text: String) {
+        runCatching {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.setPrimaryClip(android.content.ClipData.newPlainText("ClipVault Caption", text))
+            android.widget.Toast.makeText(this, "คัดลอกแคปชันแล้ว", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun enterVideoPiP() {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            runCatching {
+                val params = android.app.PictureInPictureParams.Builder()
+                    .setAspectRatio(android.util.Rational(16, 9))
+                    .build()
+                enterPictureInPictureMode(params)
+            }
+        } else {
+            android.widget.Toast.makeText(this, "อุปกรณ์ไม่รองรับ Picture-in-Picture", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun authenticateForPrivateVault() {
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
+        if (km == null || !km.isDeviceSecure) {
+            viewModel.unlockPrivateVault()
+            return
+        }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            val builder = android.hardware.biometrics.BiometricPrompt.Builder(this)
+                .setTitle("ปลดล็อกห้องลับ ClipVault")
+                .setSubtitle("ยืนยันตัวตนเพื่อเข้าถึงไฟล์ส่วนตัว")
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                builder.setAllowedAuthenticators(
+                    android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                        android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                builder.setDeviceCredentialAllowed(true)
+            }
+            val prompt = builder.build()
+            prompt.authenticate(
+                android.os.CancellationSignal(),
+                mainExecutor,
+                object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult?) {
+                        runOnUiThread { viewModel.unlockPrivateVault() }
+                    }
+                }
+            )
+        } else {
+            viewModel.unlockPrivateVault()
+        }
     }
 }
 
@@ -156,7 +223,10 @@ private data class NavItemSpec(
 @Composable
 private fun ClipVaultApp(
     viewModel: ClipVaultViewModel,
-    onReadClipboard: () -> String?
+    onReadClipboard: () -> String?,
+    onCopyToClipboard: (String) -> Unit,
+    onRequestUnlockVault: () -> Unit,
+    onEnterPiP: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -269,6 +339,8 @@ private fun ClipVaultApp(
                                 onSelectQualityOption = viewModel::selectQualityOption,
                                 onStartDownload = viewModel::startSelectedDownload,
                                 onDownloadAllImages = viewModel::startDownloadAllImages,
+                                onStartBatchDownload = viewModel::startBatchDownload,
+                                onCopyCaption = onCopyToClipboard,
                                 onCancelDownload = viewModel::cancelDownload,
                                 onRetryFailed = viewModel::retryFromFailedRecord,
                                 onDownloadUpdate = viewModel::downloadAndInstallUpdate,
@@ -286,6 +358,8 @@ private fun ClipVaultApp(
                                 onClearSelection = viewModel::clearLibrarySelection,
                                 onShareSelected = viewModel::shareSelectedLibraryItems,
                                 onDeleteSelected = viewModel::deleteSelectedLibraryItems,
+                                onRequestUnlockVault = onRequestUnlockVault,
+                                onLockVault = viewModel::lockPrivateVault,
                                 onPlayClick = viewModel::openInAppPlayer,
                                 onShareClick = viewModel::shareRecord,
                                 onOpenExternalClick = viewModel::openRecordExternally,
@@ -301,6 +375,8 @@ private fun ClipVaultApp(
                                 onToggleDarkTheme = viewModel::setDarkTheme,
                                 onToggleAutoDetectClipboard = viewModel::setAutoDetectClipboard,
                                 onToggleAutoDownloadOnShare = viewModel::setAutoDownloadOnShare,
+                                onToggleSmartSubfolders = viewModel::setSmartSubfolders,
+                                onClearCache = viewModel::clearAppCache,
                                 onClearFailedHistory = viewModel::clearFailedHistory,
                                 onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
                                 onDownloadUpdate = viewModel::downloadAndInstallUpdate
@@ -330,11 +406,15 @@ private fun ClipVaultApp(
     // In-App Media Player Dialog
     val playing = uiState.playingRecord
     if (playing != null) {
+        val latestPlaying = uiState.completedDownloads.firstOrNull { it.id == playing.id } ?: playing
         InAppMediaPlayerDialog(
-            record = playing,
+            record = latestPlaying,
             onDismiss = viewModel::closeInAppPlayer,
-            onShare = { viewModel.shareRecord(playing) },
-            onOpenExternal = { viewModel.openRecordExternally(playing) }
+            onShare = { viewModel.shareRecord(latestPlaying) },
+            onOpenExternal = { viewModel.openRecordExternally(latestPlaying) },
+            onToggleFavorite = { viewModel.toggleFavorite(latestPlaying) },
+            onTogglePrivate = { viewModel.togglePrivateVault(latestPlaying) },
+            onEnterPiP = onEnterPiP
         )
     }
 

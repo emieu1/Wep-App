@@ -45,7 +45,8 @@ class DownloadEngine(
     fun enqueueDownload(
         recordId: Long,
         media: ExtractedMedia,
-        quality: QualityOption
+        quality: QualityOption,
+        subfolder: String? = null
     ) {
         activeTitles[recordId] = media.title
         DownloadForegroundService.start(context, media.title)
@@ -136,7 +137,8 @@ class DownloadEngine(
                     extension = quality.fileExtension,
                     mimeType = quality.mimeType,
                     isAudioOnly = quality.isAudioOnly,
-                    isImage = quality.isImage
+                    isImage = quality.isImage,
+                    subfolder = subfolder
                 )
 
                 downloadDao.markCompleted(

@@ -36,4 +36,13 @@ interface DownloadDao {
 
     @Query("UPDATE downloads SET status = 'FAILED', errorMessage = 'การดาวน์โหลดถูกขัดจังหวะ' WHERE status IN ('QUEUED', 'DOWNLOADING_VIDEO', 'DOWNLOADING_AUDIO', 'MUXING', 'SAVING')")
     suspend fun markStaleActiveDownloadsAsFailed()
+
+    @Query("UPDATE downloads SET isFavorite = :favorite WHERE id = :id")
+    suspend fun setFavorite(id: Long, favorite: Boolean)
+
+    @Query("UPDATE downloads SET isPrivate = :isPrivate, savedUri = :newUri WHERE id = :id")
+    suspend fun updatePrivateState(id: Long, isPrivate: Boolean, newUri: String?)
+
+    @Query("UPDATE downloads SET collectionName = :collectionName WHERE id = :id")
+    suspend fun setCollectionName(id: Long, collectionName: String)
 }

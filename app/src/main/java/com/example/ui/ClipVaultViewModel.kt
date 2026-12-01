@@ -42,6 +42,8 @@ enum class QualityTab {
 
 enum class LibraryFilter(val label: String) {
     ALL("ทั้งหมด"),
+    FAVORITES("ติดดาว"),
+    PRIVATE("ห้องลับ"),
     YOUTUBE("YouTube"),
     TIKTOK("TikTok"),
     INSTAGRAM("Instagram"),
@@ -77,11 +79,14 @@ data class ClipVaultUiState(
     val currentDestination: AppDestination = AppDestination.DOWNLOAD,
     val urlInput: String = "",
     val detectedPlatform: MediaPlatform? = null,
+    val detectedBatchUrls: List<String> = emptyList(),
+    val isBatchDownloading: Boolean = false,
     val clipboardSuggestedUrl: String? = null,
     val extractionState: ExtractionUiState = ExtractionUiState.Idle,
     val libraryFilter: LibraryFilter = LibraryFilter.ALL,
     val librarySearchQuery: String = "",
     val selectedLibraryIds: Set<Long> = emptySet(),
+    val privateVaultUnlocked: Boolean = false,
     val playingRecord: DownloadRecordEntity? = null,
     val recordPendingDelete: DownloadRecordEntity? = null,
     val preferences: UserPreferences = UserPreferences(),
@@ -90,23 +95,37 @@ data class ClipVaultUiState(
     val failedDownloads: List<DownloadRecordEntity> = emptyList(),
     val liveProgress: Map<Long, DownloadProgressState> = emptyMap(),
     val updateState: UpdateUiState = UpdateUiState.Idle,
-    val currentAppVersion: String = "2.1",
-    val updateBannerDismissed: Boolean = false
+    val currentAppVersion: String = "2.2",
+    val updateBannerDismissed: Boolean = false,
+    val cacheSizeBytes: Long = 0L
 ) {
     val isSelectionMode: Boolean
         get() = selectedLibraryIds.isNotEmpty()
 
+    val isDuplicateInputUrl: Boolean
+        get() {
+            val first = UrlParser.extractFirstUrl(urlInput)?.trimEnd('/') ?: return false
+            return completedDownloads.any { it.sourceUrl.trimEnd('/').equals(first, ignoreCase = true) }
+        }
+
     val filteredLibraryItems: List<DownloadRecordEntity>
         get() {
+            val basePool = if (libraryFilter == LibraryFilter.PRIVATE) {
+                if (!privateVaultUnlocked) emptyList() else completedDownloads.filter { it.isPrivate }
+            } else {
+                completedDownloads.filter { !it.isPrivate }
+            }
             val byFilter = when (libraryFilter) {
-                LibraryFilter.ALL -> completedDownloads
-                LibraryFilter.YOUTUBE -> completedDownloads.filter { it.platformEnum == MediaPlatform.YOUTUBE && !it.isAudioOnly }
-                LibraryFilter.TIKTOK -> completedDownloads.filter { it.platformEnum == MediaPlatform.TIKTOK && !it.isAudioOnly }
-                LibraryFilter.INSTAGRAM -> completedDownloads.filter { it.platformEnum == MediaPlatform.INSTAGRAM && !it.isAudioOnly }
-                LibraryFilter.TWITTER -> completedDownloads.filter { it.platformEnum == MediaPlatform.TWITTER && !it.isAudioOnly }
-                LibraryFilter.FACEBOOK -> completedDownloads.filter { it.platformEnum == MediaPlatform.FACEBOOK && !it.isAudioOnly }
-                LibraryFilter.IMAGE -> completedDownloads.filter { it.isImage }
-                LibraryFilter.AUDIO -> completedDownloads.filter { it.isAudioOnly }
+                LibraryFilter.ALL -> basePool
+                LibraryFilter.FAVORITES -> basePool.filter { it.isFavorite }
+                LibraryFilter.PRIVATE -> basePool
+                LibraryFilter.YOUTUBE -> basePool.filter { it.platformEnum == MediaPlatform.YOUTUBE && !it.isAudioOnly }
+                LibraryFilter.TIKTOK -> basePool.filter { it.platformEnum == MediaPlatform.TIKTOK && !it.isAudioOnly }
+                LibraryFilter.INSTAGRAM -> basePool.filter { it.platformEnum == MediaPlatform.INSTAGRAM && !it.isAudioOnly }
+                LibraryFilter.TWITTER -> basePool.filter { it.platformEnum == MediaPlatform.TWITTER && !it.isAudioOnly }
+                LibraryFilter.FACEBOOK -> basePool.filter { it.platformEnum == MediaPlatform.FACEBOOK && !it.isAudioOnly }
+                LibraryFilter.IMAGE -> basePool.filter { it.isImage }
+                LibraryFilter.AUDIO -> basePool.filter { it.isAudioOnly }
             }
             val q = librarySearchQuery.trim()
             if (q.isEmpty()) return byFilter
@@ -119,6 +138,15 @@ data class ClipVaultUiState(
 
     val totalSavedBytes: Long
         get() = completedDownloads.sumOf { it.fileSizeBytes.coerceAtLeast(0L) }
+
+    val videoSavedBytes: Long
+        get() = completedDownloads.filter { !it.isImage && !it.isAudioOnly }.sumOf { it.fileSizeBytes.coerceAtLeast(0L) }
+
+    val imageSavedBytes: Long
+        get() = completedDownloads.filter { it.isImage }.sumOf { it.fileSizeBytes.coerceAtLeast(0L) }
+
+    val audioSavedBytes: Long
+        get() = completedDownloads.filter { it.isAudioOnly }.sumOf { it.fileSizeBytes.coerceAtLeast(0L) }
 }
 
 class ClipVaultViewModel(application: Application) : AndroidViewModel(application) {
@@ -128,7 +156,10 @@ class ClipVaultViewModel(application: Application) : AndroidViewModel(applicatio
     private val appUpdateManager = AppUpdateManager(application, downloadRepository.httpClient)
 
     private val _localState = MutableStateFlow(
-        LocalUiState(currentAppVersion = appUpdateManager.getCurrentVersionName())
+        LocalUiState(
+            currentAppVersion = appUpdateManager.getCurrentVersionName(),
+            cacheSizeBytes = downloadRepository.getCacheSizeBytes()
+        )
     )
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val events: SharedFlow<String> = _events.asSharedFlow()
@@ -137,16 +168,20 @@ class ClipVaultViewModel(application: Application) : AndroidViewModel(applicatio
         val currentDestination: AppDestination = AppDestination.DOWNLOAD,
         val urlInput: String = "",
         val detectedPlatform: MediaPlatform? = null,
+        val detectedBatchUrls: List<String> = emptyList(),
+        val isBatchDownloading: Boolean = false,
         val clipboardSuggestedUrl: String? = null,
         val extractionState: ExtractionUiState = ExtractionUiState.Idle,
         val libraryFilter: LibraryFilter = LibraryFilter.ALL,
         val librarySearchQuery: String = "",
         val selectedLibraryIds: Set<Long> = emptySet(),
+        val privateVaultUnlocked: Boolean = false,
         val playingRecord: DownloadRecordEntity? = null,
         val recordPendingDelete: DownloadRecordEntity? = null,
         val updateState: UpdateUiState = UpdateUiState.Idle,
-        val currentAppVersion: String = "2.1",
-        val updateBannerDismissed: Boolean = false
+        val currentAppVersion: String = "2.2",
+        val updateBannerDismissed: Boolean = false,
+        val cacheSizeBytes: Long = 0L
     )
 
     val uiState: StateFlow<ClipVaultUiState> = combine(
@@ -164,11 +199,14 @@ class ClipVaultViewModel(application: Application) : AndroidViewModel(applicatio
             currentDestination = local.currentDestination,
             urlInput = local.urlInput,
             detectedPlatform = local.detectedPlatform,
+            detectedBatchUrls = local.detectedBatchUrls,
+            isBatchDownloading = local.isBatchDownloading,
             clipboardSuggestedUrl = local.clipboardSuggestedUrl,
             extractionState = local.extractionState,
             libraryFilter = local.libraryFilter,
             librarySearchQuery = local.librarySearchQuery,
             selectedLibraryIds = local.selectedLibraryIds,
+            privateVaultUnlocked = local.privateVaultUnlocked,
             playingRecord = local.playingRecord,
             recordPendingDelete = local.recordPendingDelete,
             preferences = prefs,
@@ -178,7 +216,8 @@ class ClipVaultViewModel(application: Application) : AndroidViewModel(applicatio
             liveProgress = progressMap,
             updateState = local.updateState,
             currentAppVersion = local.currentAppVersion,
-            updateBannerDismissed = local.updateBannerDismissed
+            updateBannerDismissed = local.updateBannerDismissed,
+            cacheSizeBytes = local.cacheSizeBytes
         )
     }.stateIn(
         scope = viewModelScope,
@@ -267,10 +306,12 @@ class ClipVaultViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun onUrlInputChange(newText: String) {
         val detected = UrlParser.detectPlatform(newText)
+        val batch = UrlParser.extractAllUrls(newText)
         _localState.update {
             it.copy(
                 urlInput = newText,
                 detectedPlatform = detected,
+                detectedBatchUrls = batch,
                 extractionState = if (newText.isBlank()) ExtractionUiState.Idle else it.extractionState
             )
         }
@@ -281,8 +322,40 @@ class ClipVaultViewModel(application: Application) : AndroidViewModel(applicatio
             it.copy(
                 urlInput = "",
                 detectedPlatform = null,
+                detectedBatchUrls = emptyList(),
                 extractionState = ExtractionUiState.Idle
             )
+        }
+    }
+
+    fun startBatchDownload() {
+        val urls = _localState.value.detectedBatchUrls
+        if (urls.size < 2 || _localState.value.isBatchDownloading) return
+        val preferredHeight = uiState.value.preferences.preferredQualityHeight
+        val useSub = uiState.value.preferences.smartSubfolders
+        _localState.update { it.copy(isBatchDownloading = true) }
+
+        viewModelScope.launch {
+            var startedCount = 0
+            for (url in urls) {
+                val res = downloadRepository.extractMedia(url)
+                res.onSuccess { media ->
+                    val option = pickPreferredQuality(media.videoQualities, preferredHeight)
+                        ?: media.imageQualities.firstOrNull()
+                        ?: media.audioQualities.firstOrNull()
+                    if (media.videoQualities.isEmpty() && media.imageQualities.size > 1) {
+                        media.imageQualities.forEach { img ->
+                            downloadRepository.startDownload(media, img, useSub)
+                        }
+                        startedCount++
+                    } else if (option != null) {
+                        downloadRepository.startDownload(media, option, useSub)
+                        startedCount++
+                    }
+                }
+            }
+            _localState.update { it.copy(isBatchDownloading = false) }
+            _events.emit("เข้าคิวดาวน์โหลดสำเร็จ $startedCount / ${urls.size} ลิงก์แล้ว")
         }
     }
 
@@ -435,8 +508,9 @@ class ClipVaultViewModel(application: Application) : AndroidViewModel(applicatio
     fun startSelectedDownload() {
         val state = _localState.value.extractionState as? ExtractionUiState.Success ?: return
         val quality = state.selectedQuality ?: return
+        val useSub = uiState.value.preferences.smartSubfolders
         viewModelScope.launch {
-            downloadRepository.startDownload(state.media, quality)
+            downloadRepository.startDownload(state.media, quality, useSub)
             _events.emit("เริ่มดาวน์โหลด ${quality.label} ลงเครื่องแล้ว")
         }
     }
@@ -445,11 +519,66 @@ class ClipVaultViewModel(application: Application) : AndroidViewModel(applicatio
         val state = _localState.value.extractionState as? ExtractionUiState.Success ?: return
         val images = state.media.imageQualities
         if (images.isEmpty()) return
+        val useSub = uiState.value.preferences.smartSubfolders
         viewModelScope.launch {
             images.forEach { img ->
-                downloadRepository.startDownload(state.media, img)
+                downloadRepository.startDownload(state.media, img, useSub)
             }
             _events.emit("เริ่มดาวน์โหลดรูปภาพทั้งหมด ${images.size} รูปลงเครื่องแล้ว")
+        }
+    }
+
+    fun toggleFavorite(record: DownloadRecordEntity) {
+        viewModelScope.launch {
+            downloadRepository.toggleFavorite(record)
+            _events.emit(if (record.isFavorite) "นำออกจากรายการติดดาวแล้ว" else "เพิ่มในรายการติดดาวแล้ว")
+        }
+    }
+
+    fun togglePrivateVault(record: DownloadRecordEntity) {
+        val useSub = uiState.value.preferences.smartSubfolders
+        viewModelScope.launch {
+            val ok = downloadRepository.togglePrivateVault(record, useSub)
+            if (ok) {
+                _events.emit(
+                    if (record.isPrivate) "ย้ายออกจากห้องลับกลับเข้าแกลเลอรีแล้ว"
+                    else "ย้ายเข้าห้องลับแล้ว (ซ่อนจากแกลเลอรี)"
+                )
+            } else {
+                _events.emit("ไม่สามารถย้ายไฟล์ได้")
+            }
+        }
+    }
+
+    fun unlockPrivateVault() {
+        _localState.update { it.copy(privateVaultUnlocked = true, libraryFilter = LibraryFilter.PRIVATE) }
+    }
+
+    fun lockPrivateVault() {
+        _localState.update {
+            it.copy(
+                privateVaultUnlocked = false,
+                libraryFilter = if (it.libraryFilter == LibraryFilter.PRIVATE) LibraryFilter.ALL else it.libraryFilter
+            )
+        }
+    }
+
+    fun setSmartSubfolders(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setSmartSubfolders(enabled)
+        }
+    }
+
+    fun refreshCacheSize() {
+        _localState.update { it.copy(cacheSizeBytes = downloadRepository.getCacheSizeBytes()) }
+    }
+
+    fun clearAppCache() {
+        viewModelScope.launch {
+            val freed = downloadRepository.clearAppCache()
+            _localState.update { it.copy(cacheSizeBytes = downloadRepository.getCacheSizeBytes()) }
+            val mb = freed / (1024.0 * 1024.0)
+            _events.emit(String.format(java.util.Locale.US, "ล้างแคชเรียบร้อยแล้ว (คืนพื้นที่ %.1f MB)", mb))
         }
     }
 

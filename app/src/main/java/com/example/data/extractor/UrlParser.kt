@@ -28,6 +28,15 @@ object UrlParser {
         return match.value.trimEnd('.', ',', '!', '?', ';', ')')
     }
 
+    fun extractAllUrls(rawText: String): List<String> {
+        if (rawText.isBlank()) return emptyList()
+        return URL_REGEX.findAll(rawText)
+            .map { it.value.trimEnd('.', ',', '!', '?', ';', ')') }
+            .distinct()
+            .filter { detectPlatform(it) != null }
+            .toList()
+    }
+
     fun detectPlatform(rawText: String): MediaPlatform? {
         val url = extractFirstUrl(rawText) ?: return null
         val host = try {
@@ -43,6 +52,9 @@ object UrlParser {
                 host.contains("fxtwitter.com") || host.contains("vxtwitter.com") ||
                 host.contains("fixupx.com") || host == "t.co" -> MediaPlatform.TWITTER
             host.contains("facebook.com") || host.contains("fb.watch") || host.contains("fb.com") -> MediaPlatform.FACEBOOK
+            host.contains("threads.net") || host.contains("threads.com") -> MediaPlatform.THREADS
+            host.contains("pinterest.") || host == "pin.it" -> MediaPlatform.PINTEREST
+            host.contains("reddit.com") || host == "redd.it" || host == "v.redd.it" -> MediaPlatform.REDDIT
             isDirectMediaUrl(url) -> MediaPlatform.DIRECT
             else -> null
         }

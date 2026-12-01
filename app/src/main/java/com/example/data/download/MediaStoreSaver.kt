@@ -26,10 +26,13 @@ class MediaStoreSaver(private val context: Context) {
         extension: String,
         mimeType: String,
         isAudioOnly: Boolean,
-        isImage: Boolean = false
+        isImage: Boolean = false,
+        subfolder: String? = null
     ): SavedFileResult = withContext(Dispatchers.IO) {
         val timestamp = System.currentTimeMillis() % 100000
         val fileName = "${desiredBaseName}_$timestamp.$extension"
+        val cleanSub = subfolder?.replace(Regex("""[^A-Za-z0-9_-]"""), "")?.takeIf { it.isNotBlank() }
+        val vaultFolder = if (cleanSub != null) "ClipVault/$cleanSub" else "ClipVault"
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val collection = when {
@@ -38,9 +41,9 @@ class MediaStoreSaver(private val context: Context) {
                 else -> MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
             }
             val relativePath = when {
-                isImage -> "${Environment.DIRECTORY_PICTURES}/ClipVault"
-                isAudioOnly -> "${Environment.DIRECTORY_MUSIC}/ClipVault"
-                else -> "${Environment.DIRECTORY_MOVIES}/ClipVault"
+                isImage -> "${Environment.DIRECTORY_PICTURES}/$vaultFolder"
+                isAudioOnly -> "${Environment.DIRECTORY_MUSIC}/$vaultFolder"
+                else -> "${Environment.DIRECTORY_MOVIES}/$vaultFolder"
             }
 
             val values = ContentValues().apply {
@@ -81,7 +84,7 @@ class MediaStoreSaver(private val context: Context) {
                 isAudioOnly -> Environment.DIRECTORY_MUSIC
                 else -> Environment.DIRECTORY_MOVIES
             }
-            val targetDir = File(context.getExternalFilesDir(dirType), "ClipVault").apply { mkdirs() }
+            val targetDir = File(context.getExternalFilesDir(dirType), vaultFolder).apply { mkdirs() }
             val destFile = File(targetDir, fileName)
             sourceFile.copyTo(destFile, overwrite = true)
 
@@ -96,6 +99,71 @@ class MediaStoreSaver(private val context: Context) {
                 sizeBytes = destFile.length()
             )
         }
+    }
+
+    suspend fun moveToPrivateVault(sourceUriString: String, fileName: String): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val sourceUri = Uri.parse(sourceUriString)
+            val vaultDir = File(context.filesDir, "private_vault").apply { mkdirs() }
+            val destFile = File(vaultDir, "${System.currentTimeMillis()}_${fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")}")
+            context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                destFile.outputStream().use { output ->
+                    input.copyTo(output, bufferSize = 64 * 1024)
+                }
+            } ?: return@runCatching null
+            // Remove from public MediaStore gallery so it's hidden
+            deleteSavedFile(sourceUriString)
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", destFile).toString()
+        }.getOrNull()
+    }
+
+    suspend fun restoreFromPrivateVault(
+        vaultUriString: String,
+        fileName: String,
+        extension: String,
+        mimeType: String,
+        isAudioOnly: Boolean,
+        isImage: Boolean,
+        subfolder: String? = null
+    ): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val vaultUri = Uri.parse(vaultUriString)
+            val tempFile = File(context.cacheDir, "restore_${System.currentTimeMillis()}.$extension")
+            context.contentResolver.openInputStream(vaultUri)?.use { input ->
+                tempFile.outputStream().use { output ->
+                    input.copyTo(output, bufferSize = 64 * 1024)
+                }
+            } ?: return@runCatching null
+            val baseName = fileName.substringBeforeLast('.').ifBlank { "ClipVault_Restored" }
+            val saved = saveToDeviceStorage(
+                sourceFile = tempFile,
+                desiredBaseName = baseName,
+                extension = extension,
+                mimeType = mimeType,
+                isAudioOnly = isAudioOnly,
+                isImage = isImage,
+                subfolder = subfolder
+            )
+            runCatching { tempFile.delete() }
+            deleteSavedFile(vaultUriString)
+            saved.uriString
+        }.getOrNull()
+    }
+
+    fun calculateCacheSizeBytes(): Long {
+        return runCatching {
+            context.cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        }.getOrDefault(0L)
+    }
+
+    suspend fun clearAppCache(): Long = withContext(Dispatchers.IO) {
+        val before = calculateCacheSizeBytes()
+        runCatching {
+            context.cacheDir.listFiles()?.forEach { child ->
+                child.deleteRecursively()
+            }
+        }
+        before
     }
 
     suspend fun deleteSavedFile(uriString: String?) = withContext(Dispatchers.IO) {

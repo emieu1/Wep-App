@@ -23,7 +23,10 @@ data class DownloadRecordEntity(
     val fileName: String? = null,
     val status: String = DownloadStatus.QUEUED.name,
     val errorMessage: String? = null,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val isFavorite: Boolean = false,
+    val isPrivate: Boolean = false,
+    val collectionName: String = ""
 ) {
     val platformEnum: MediaPlatform
         get() = runCatching { MediaPlatform.valueOf(platform) }.getOrDefault(MediaPlatform.YOUTUBE)

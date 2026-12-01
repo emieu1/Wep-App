@@ -82,6 +82,8 @@ fun LibraryScreen(
     onClearSelection: () -> Unit = {},
     onShareSelected: () -> Unit = {},
     onDeleteSelected: () -> Unit = {},
+    onRequestUnlockVault: () -> Unit = {},
+    onLockVault: () -> Unit = {},
     onPlayClick: (DownloadRecordEntity) -> Unit,
     onShareClick: (DownloadRecordEntity) -> Unit,
     onOpenExternalClick: (DownloadRecordEntity) -> Unit,
@@ -281,7 +283,62 @@ fun LibraryScreen(
                 }
             }
 
-            if (items.isEmpty()) {
+            if (uiState.libraryFilter == LibraryFilter.PRIVATE && !uiState.privateVaultUnlocked) {
+                item(key = "vault_locked") {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 20.dp),
+                        shape = RoundedCornerShape(26.dp),
+                        color = MaterialTheme.colorScheme.surface
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 38.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(58.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.FolderOpen,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                            Text(
+                                text = "ห้องลับส่วนตัว (Private Vault)",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "ไฟล์ในห้องลับจะถูกซ่อนจากแกลเลอรีมือถือ กรุณายืนยันตัวตนเพื่อเปิดดู",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Button(
+                                onClick = onRequestUnlockVault,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = Color.White
+                                )
+                            ) {
+                                Text("ปลดล็อกด้วยลายนิ้วมือ / รหัสเครื่อง")
+                            }
+                        }
+                    }
+                }
+            } else if (items.isEmpty()) {
                 item(key = "library_empty") {
                     LibraryEmptyState(
                         hasAnyDownloads = uiState.completedDownloads.isNotEmpty(),
@@ -289,6 +346,35 @@ fun LibraryScreen(
                     )
                 }
             } else {
+                if (uiState.libraryFilter == LibraryFilter.PRIVATE && uiState.privateVaultUnlocked) {
+                    item(key = "vault_unlocked_bar") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "ห้องลับปลดล็อกแล้ว (${items.size} ไฟล์)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                            Surface(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onLockVault),
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Text(
+                                    text = "ล็อกห้องลับ",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
                 // 2-Column Visual Gallery Grid (Long-press to multi-select)
                 val rows = items.chunked(2)
                 items(rows, key = { row -> "grid_${row.first().id}" }) { rowItems ->

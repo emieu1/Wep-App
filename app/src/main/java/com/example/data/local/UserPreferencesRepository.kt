@@ -14,7 +14,8 @@ data class UserPreferences(
     val preferredQualityHeight: Int = 1080,
     val isDarkTheme: Boolean = true,
     val autoDetectClipboard: Boolean = true,
-    val autoDownloadOnShare: Boolean = false
+    val autoDownloadOnShare: Boolean = false,
+    val smartSubfolders: Boolean = true
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -24,6 +25,7 @@ class UserPreferencesRepository(private val context: Context) {
         val IS_DARK_THEME = booleanPreferencesKey("is_dark_theme")
         val AUTO_DETECT_CLIPBOARD = booleanPreferencesKey("auto_detect_clipboard")
         val AUTO_DOWNLOAD_ON_SHARE = booleanPreferencesKey("auto_download_on_share")
+        val SMART_SUBFOLDERS = booleanPreferencesKey("smart_subfolders")
     }
 
     val preferences: Flow<UserPreferences> = context.dataStore.data.map { prefs ->
@@ -31,7 +33,8 @@ class UserPreferencesRepository(private val context: Context) {
             preferredQualityHeight = prefs[Keys.PREFERRED_QUALITY] ?: 1080,
             isDarkTheme = prefs[Keys.IS_DARK_THEME] ?: true,
             autoDetectClipboard = prefs[Keys.AUTO_DETECT_CLIPBOARD] ?: true,
-            autoDownloadOnShare = prefs[Keys.AUTO_DOWNLOAD_ON_SHARE] ?: false
+            autoDownloadOnShare = prefs[Keys.AUTO_DOWNLOAD_ON_SHARE] ?: false,
+            smartSubfolders = prefs[Keys.SMART_SUBFOLDERS] ?: true
         )
     }
 
@@ -49,5 +52,9 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setAutoDownloadOnShare(enabled: Boolean) {
         context.dataStore.edit { it[Keys.AUTO_DOWNLOAD_ON_SHARE] = enabled }
+    }
+
+    suspend fun setSmartSubfolders(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SMART_SUBFOLDERS] = enabled }
     }
 }

@@ -62,6 +62,8 @@ fun SettingsScreen(
     onToggleDarkTheme: (Boolean) -> Unit,
     onToggleAutoDetectClipboard: (Boolean) -> Unit,
     onToggleAutoDownloadOnShare: (Boolean) -> Unit = {},
+    onToggleSmartSubfolders: (Boolean) -> Unit = {},
+    onClearCache: () -> Unit = {},
     onClearFailedHistory: () -> Unit,
     onCheckForUpdates: () -> Unit = {},
     onDownloadUpdate: () -> Unit = {},
@@ -282,35 +284,85 @@ fun SettingsScreen(
                                 modifier = Modifier.testTag("auto_download_share_switch")
                             )
                         }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Folder,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "แยกโฟลเดอร์ตามแพลตฟอร์ม",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "จัดเก็บลง ClipVault/TikTok, ClipVault/Instagram อัตโนมัติ",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = prefs.smartSubfolders,
+                                onCheckedChange = onToggleSmartSubfolders,
+                                modifier = Modifier.testTag("smart_subfolders_switch")
+                            )
+                        }
                     }
                 }
             }
 
-            // 4. Storage Paths
+            // 4. Storage Dashboard + Clear Cache
             item(key = "storage_card") {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(24.dp),
                     color = MaterialTheme.colorScheme.surface
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(18.dp),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Folder,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = stringResource(R.string.settings_storage_title),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Folder,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
                             )
+                            Column {
+                                Text(
+                                    text = "พื้นที่เก็บข้อมูล & แคช",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "รวมไฟล์ที่บันทึก ${com.example.ui.components.formatFileSize(uiState.totalSavedBytes)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            StorageStatChip("วิดีโอ", com.example.ui.components.formatFileSize(uiState.videoSavedBytes), Modifier.weight(1f))
+                            StorageStatChip("รูปภาพ", com.example.ui.components.formatFileSize(uiState.imageSavedBytes), Modifier.weight(1f))
+                            StorageStatChip("เสียง", com.example.ui.components.formatFileSize(uiState.audioSavedBytes), Modifier.weight(1f))
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
                                 text = stringResource(R.string.settings_storage_video),
                                 style = MaterialTheme.typography.bodySmall,
@@ -325,6 +377,29 @@ fun SettingsScreen(
                                 text = stringResource(R.string.settings_storage_audio),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        FilledTonalButton(
+                            onClick = onClearCache,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp),
+                            shape = CircleShape,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onSurface
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CleaningServices,
+                                contentDescription = null,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "ล้างแคชชั่วคราว (${com.example.ui.components.formatFileSize(uiState.cacheSizeBytes)})",
+                                style = MaterialTheme.typography.labelLarge
                             )
                         }
                     }
@@ -532,6 +607,36 @@ private fun AppUpdateSettingsCard(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun StorageStatChip(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelMedium.copy(fontFamily = DisplayFontFamily),
+                color = MaterialTheme.colorScheme.onSurface
+            )
         }
     }
 }

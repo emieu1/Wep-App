@@ -36,6 +36,9 @@ import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.FacebookBlue
 import com.example.ui.theme.InstagramOrange
 import com.example.ui.theme.InstagramPurple
+import com.example.ui.theme.PinterestRed
+import com.example.ui.theme.RedditOrange
+import com.example.ui.theme.ThreadsGray
 import com.example.ui.theme.TikTokCyan
 import com.example.ui.theme.TikTokPink
 import com.example.ui.theme.TwitterSlate
@@ -48,6 +51,9 @@ fun platformColor(platform: MediaPlatform): Color = when (platform) {
     MediaPlatform.INSTAGRAM -> InstagramPurple
     MediaPlatform.TWITTER -> TwitterSlate
     MediaPlatform.FACEBOOK -> FacebookBlue
+    MediaPlatform.THREADS -> ThreadsGray
+    MediaPlatform.PINTEREST -> PinterestRed
+    MediaPlatform.REDDIT -> RedditOrange
     MediaPlatform.DIRECT -> DirectLinkBlue
 }
 
@@ -57,6 +63,9 @@ fun platformGradient(platform: MediaPlatform): Brush = when (platform) {
     MediaPlatform.INSTAGRAM -> Brush.horizontalGradient(listOf(InstagramOrange, InstagramPurple))
     MediaPlatform.TWITTER -> Brush.horizontalGradient(listOf(Color(0xFF2B2B30), TwitterSlate))
     MediaPlatform.FACEBOOK -> Brush.horizontalGradient(listOf(FacebookBlue, Color(0xFF00C6FF)))
+    MediaPlatform.THREADS -> Brush.horizontalGradient(listOf(Color(0xFF3A3A40), ThreadsGray))
+    MediaPlatform.PINTEREST -> Brush.horizontalGradient(listOf(PinterestRed, Color(0xFFFF4D6D)))
+    MediaPlatform.REDDIT -> Brush.horizontalGradient(listOf(RedditOrange, Color(0xFFFF8717)))
     MediaPlatform.DIRECT -> Brush.horizontalGradient(listOf(DirectLinkBlue, Color(0xFF06B6D4)))
 }
 
@@ -66,6 +75,9 @@ fun platformIcon(platform: MediaPlatform): ImageVector = when (platform) {
     MediaPlatform.INSTAGRAM -> Icons.Filled.CameraAlt
     MediaPlatform.TWITTER -> Icons.Filled.AlternateEmail
     MediaPlatform.FACEBOOK -> Icons.Filled.Public
+    MediaPlatform.THREADS -> Icons.Filled.AlternateEmail
+    MediaPlatform.PINTEREST -> Icons.Filled.CameraAlt
+    MediaPlatform.REDDIT -> Icons.Filled.Public
     MediaPlatform.DIRECT -> Icons.Filled.Link
 }
 

@@ -28,7 +28,12 @@ import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -70,7 +75,10 @@ fun InAppMediaPlayerDialog(
     record: DownloadRecordEntity,
     onDismiss: () -> Unit,
     onShare: () -> Unit,
-    onOpenExternal: () -> Unit
+    onOpenExternal: () -> Unit,
+    onToggleFavorite: () -> Unit = {},
+    onTogglePrivate: () -> Unit = {},
+    onEnterPiP: () -> Unit = {}
 ) {
     val mediaUri = remember(record.savedUri) {
         record.savedUri?.let { Uri.parse(it) }
@@ -120,6 +128,7 @@ fun InAppMediaPlayerDialog(
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 // Top bar
+                val iconTint = if (isFullscreen) Color.White else MaterialTheme.colorScheme.onSurface
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -130,28 +139,51 @@ fun InAppMediaPlayerDialog(
                     PlatformPill(platform = record.platformEnum)
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onToggleFavorite, modifier = Modifier.size(40.dp)) {
+                            Icon(
+                                imageVector = if (record.isFavorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                                contentDescription = "ติดดาว",
+                                tint = if (record.isFavorite) Color(0xFFFFD60A) else iconTint
+                            )
+                        }
+                        IconButton(onClick = onTogglePrivate, modifier = Modifier.size(40.dp)) {
+                            Icon(
+                                imageVector = if (record.isPrivate) Icons.Filled.Lock else Icons.Filled.LockOpen,
+                                contentDescription = "ห้องลับ",
+                                tint = if (record.isPrivate) MaterialTheme.colorScheme.primary else iconTint
+                            )
+                        }
+                        if (!record.isImage && !record.isAudioOnly) {
+                            IconButton(onClick = onEnterPiP, modifier = Modifier.size(40.dp)) {
+                                Icon(
+                                    imageVector = Icons.Filled.PictureInPictureAlt,
+                                    contentDescription = "PiP",
+                                    tint = iconTint
+                                )
+                            }
+                        }
                         if (!record.isAudioOnly) {
                             IconButton(
                                 onClick = { isFullscreen = !isFullscreen },
-                                modifier = Modifier.size(44.dp)
+                                modifier = Modifier.size(40.dp)
                             ) {
                                 Icon(
                                     imageVector = if (isFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
                                     contentDescription = "เต็มจอ",
-                                    tint = if (isFullscreen) Color.White else MaterialTheme.colorScheme.onSurface
+                                    tint = iconTint
                                 )
                             }
                         }
                         IconButton(
                             onClick = onDismiss,
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(40.dp)
                                 .testTag("close_player_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Close,
                                 contentDescription = stringResource(R.string.action_close),
-                                tint = if (isFullscreen) Color.White else MaterialTheme.colorScheme.onSurface
+                                tint = iconTint
                             )
                         }
                     }
