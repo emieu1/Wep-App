@@ -37,10 +37,7 @@ class CookieLoginActivity : ComponentActivity() {
         private const val DESKTOP_CHROME_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36"
 
-        private val BLOCKED_APP_SCHEMES = setOf(
-            "intent", "market", "instagram", "fb", "fbapi", "fb-messenger",
-            "snssdk1233", "snssdk1180", "tiktok", "musically", "mailto", "tel"
-        )
+        private val WEB_SCHEMES = setOf("http", "https", "about", "data", "blob", "javascript")
 
         fun createIntent(context: Context, site: CookieVaultSite): Intent {
             return Intent(context, CookieLoginActivity::class.java).apply {
@@ -265,8 +262,54 @@ class CookieLoginActivity : ComponentActivity() {
                     view: WebView?,
                     request: WebResourceRequest?
                 ): Boolean {
-                    val scheme = request?.url?.scheme?.lowercase() ?: return false
-                    return scheme in BLOCKED_APP_SCHEMES
+                    val uri = request?.url ?: return false
+                    val url = uri.toString()
+                    val scheme = uri.scheme?.lowercase() ?: return false
+                    if (scheme in WEB_SCHEMES) return false
+
+                    if (scheme == "intent") {
+                        val parsed = runCatching {
+                            Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
+                        }.getOrNull()
+                        if (parsed != null) {
+                            parsed.addCategory(Intent.CATEGORY_BROWSABLE)
+                            parsed.component = null
+                            parsed.selector = null
+                            val opened = runCatching { startActivity(parsed) }.isSuccess
+                            if (!opened) {
+                                val fallback = parsed.getStringExtra("browser_fallback_url")
+                                if (!fallback.isNullOrBlank() &&
+                                    (fallback.startsWith("http://") || fallback.startsWith("https://"))
+                                ) {
+                                    view?.loadUrl(fallback)
+                                } else {
+                                    android.widget.Toast.makeText(
+                                        this@CookieLoginActivity,
+                                        "ไม่พบแอพบนเครื่อง กรุณาล็อกอินผ่านหน้าเว็บ",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        }
+                        return true
+                    }
+
+                    // Custom app deep-links (tiktok://, snssdk1233://, instagram://, fb://, fbauth2://, line://, etc.)
+                    if (scheme == "market") return true
+                    val opened = runCatching {
+                        val appIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        startActivity(appIntent)
+                    }.isSuccess
+                    if (!opened) {
+                        android.widget.Toast.makeText(
+                            this@CookieLoginActivity,
+                            "ไม่พบแอพสำหรับเปิดลิงก์นี้ กรุณาล็อกอินผ่านหน้าเว็บ",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    return true
                 }
 
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
@@ -328,6 +371,13 @@ class CookieLoginActivity : ComponentActivity() {
         doneButton.background = pillDrawable(
             if (connected) Color.parseColor("#16A34A") else Color.parseColor("#6366F1")
         )
+    }
+
+    override fun onResume() {
+        super.onResume()
+        runCatching { webView.onResume() }
+        CookieVaultManager.flush()
+        updateConnectedUi()
     }
 
     override fun onPause() {
