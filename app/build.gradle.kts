@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.clipvault.xkrnmt"
     minSdk = 24
     targetSdk = 36
-    versionCode = 11
-    versionName = "3.1"
+    versionCode = 12
+    versionName = "3.2"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

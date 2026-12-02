@@ -84,6 +84,12 @@ class MainActivity : ComponentActivity() {
         pendingAuthSuccess = null
     }
 
+    private val cookieLoginLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) {
+        viewModel.dismissCookieLogin()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -170,7 +176,10 @@ class MainActivity : ComponentActivity() {
                                 viewModel.unlockPrivateVault()
                             }
                         },
-                        onEnterPiP = { enterVideoPiP() }
+                        onEnterPiP = { enterVideoPiP() },
+                        onOpenCookieLogin = { site ->
+                            cookieLoginLauncher.launch(CookieLoginActivity.createIntent(this, site))
+                        }
                     )
                 }
             }
@@ -333,7 +342,8 @@ private fun ClipVaultApp(
     onCopyToClipboard: (String) -> Unit,
     onShareText: (String) -> Unit,
     onRequestUnlockVault: () -> Unit,
-    onEnterPiP: () -> Unit
+    onEnterPiP: () -> Unit,
+    onOpenCookieLogin: (com.example.data.extractor.CookieVaultSite) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -488,7 +498,7 @@ private fun ClipVaultApp(
                                 onClearFailedHistory = viewModel::clearFailedHistory,
                                 onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
                                 onDownloadUpdate = viewModel::downloadAndInstallUpdate,
-                                onOpenCookieLogin = viewModel::openCookieLogin,
+                                onOpenCookieLogin = onOpenCookieLogin,
                                 onLogoutCookieSite = viewModel::logoutCookieSite,
                                 onSelectAccentColor = viewModel::setAccentColorKey,
                                 onToggleAppLock = viewModel::setAppLockEnabled,
@@ -610,15 +620,6 @@ private fun ClipVaultApp(
                     )
                 }
             }
-        }
-
-        // Cookie Vault Full-Screen In-App Login Overlay (hosted in Activity window for MIUI/Android keyboard & focus reliability)
-        val loginSite = uiState.cookieLoginSite
-        if (loginSite != null) {
-            com.example.ui.screens.CookieLoginDialog(
-                site = loginSite,
-                onDismiss = viewModel::dismissCookieLogin
-            )
         }
     }
 

@@ -43,6 +43,14 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".CookieLoginActivity"
+            android:exported="false"
+            android:label="เข้าสู่ระบบ"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="keyboardHidden|orientation|screenSize"
+            android:theme="@style/Theme.MyApplication" />
+
         <service
             android:name=".data.download.DownloadForegroundService"
             android:exported="false"
