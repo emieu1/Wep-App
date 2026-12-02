@@ -53,7 +53,10 @@ class FacebookExtractor(
             .replace("://m.facebook.com", "://www.facebook.com")
             .replace("://mbasic.facebook.com", "://www.facebook.com")
 
-        val req = Request.Builder()
+        val fbCookie = CookieVaultManager.getCookieHeader("https://www.facebook.com")
+            ?: CookieVaultManager.getCookieHeader("https://m.facebook.com")
+
+        val reqBuilder = Request.Builder()
             .url(normalizedUrl)
             .header("User-Agent", desktopUa)
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
@@ -61,16 +64,20 @@ class FacebookExtractor(
             .header("Sec-Fetch-Mode", "navigate")
             .header("Sec-Fetch-Site", "none")
             .header("Sec-Fetch-Dest", "document")
-            .build()
+        if (!fbCookie.isNullOrBlank()) {
+            reqBuilder.header("Cookie", fbCookie)
+        }
+        val req = reqBuilder.build()
 
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return null
             val html = resp.body?.string() ?: return null
 
-            val headers = mapOf(
-                "User-Agent" to desktopUa,
-                "Referer" to "https://www.facebook.com/"
-            )
+            val headers = buildMap {
+                put("User-Agent", desktopUa)
+                put("Referer", "https://www.facebook.com/")
+                if (!fbCookie.isNullOrBlank()) put("Cookie", fbCookie)
+            }
 
             val hdUrl = firstRegexMatch(
                 html,

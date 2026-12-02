@@ -39,8 +39,8 @@ class AppUpdateManager(
     fun getCurrentVersionName(): String {
         return runCatching {
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
-            info.versionName ?: "2.0"
-        }.getOrDefault("2.0")
+            info.versionName ?: "3.4"
+        }.getOrDefault("3.4")
     }
 
     suspend fun checkForUpdate(): Result<AppUpdateInfo?> = withContext(Dispatchers.IO) {

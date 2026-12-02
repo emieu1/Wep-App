@@ -74,10 +74,7 @@ class DownloadForegroundService : Service() {
 
         fun stop(context: Context) {
             runCatching {
-                val intent = Intent(context, DownloadForegroundService::class.java).apply {
-                    action = ACTION_STOP
-                }
-                context.startService(intent)
+                context.stopService(Intent(context, DownloadForegroundService::class.java))
             }
         }
     }

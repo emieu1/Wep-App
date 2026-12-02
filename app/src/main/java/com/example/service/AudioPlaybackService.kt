@@ -108,7 +108,10 @@ class AudioPlaybackService : Service() {
 
     private fun playTrackAtIndex(index: Int) {
         val q = currentQueue
-        if (q.isEmpty()) return
+        if (q.isEmpty()) {
+            stopPlaybackAndSelf()
+            return
+        }
         val safeIdx = index.coerceIn(0, q.lastIndex)
         val track = q[safeIdx]
 
@@ -121,47 +124,6 @@ class AudioPlaybackService : Service() {
         val loop = _state.value.isLooping
         val shuffle = _state.value.isShuffle
 
-        val mp = MediaPlayer().apply {
-            setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .build()
-            )
-            isLooping = loop
-            setOnPreparedListener {
-                start()
-                _state.value = AudioPlaybackState(
-                    recordId = track.recordId,
-                    title = track.title,
-                    author = track.author,
-                    thumbnailUrl = track.thumbnailUrl,
-                    isPlaying = true,
-                    isLooping = loop,
-                    isShuffle = shuffle,
-                    queueSize = q.size,
-                    currentIndex = safeIdx
-                )
-                promoteToForeground()
-            }
-            setOnCompletionListener {
-                if (!_state.value.isLooping) {
-                    if (currentQueue.size > 1) {
-                        playNextTrack()
-                    } else {
-                        _state.value = _state.value.copy(isPlaying = false)
-                        updateNotification()
-                    }
-                }
-            }
-            setOnErrorListener { _, _, _ ->
-                stopPlaybackAndSelf()
-                true
-            }
-            setDataSource(applicationContext, Uri.parse(track.uri))
-            prepareAsync()
-        }
-        mediaPlayer = mp
         _state.value = AudioPlaybackState(
             recordId = track.recordId,
             title = track.title,
@@ -173,7 +135,45 @@ class AudioPlaybackService : Service() {
             queueSize = q.size,
             currentIndex = safeIdx
         )
+        // Promote immediately so Android 12+ never throws ForegroundServiceDidNotStartInTimeException
         promoteToForeground()
+
+        val prepared = runCatching {
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .build()
+                )
+                isLooping = loop
+                setOnPreparedListener {
+                    start()
+                    _state.value = _state.value.copy(isPlaying = true)
+                    updateNotification()
+                }
+                setOnCompletionListener {
+                    if (!_state.value.isLooping) {
+                        if (currentQueue.size > 1) {
+                            playNextTrack()
+                        } else {
+                            _state.value = _state.value.copy(isPlaying = false)
+                            updateNotification()
+                        }
+                    }
+                }
+                setOnErrorListener { _, _, _ ->
+                    stopPlaybackAndSelf()
+                    true
+                }
+                setDataSource(applicationContext, Uri.parse(track.uri))
+                prepareAsync()
+            }
+            mediaPlayer = mp
+        }
+        if (prepared.isFailure) {
+            stopPlaybackAndSelf()
+        }
     }
 
     private fun promoteToForeground() {

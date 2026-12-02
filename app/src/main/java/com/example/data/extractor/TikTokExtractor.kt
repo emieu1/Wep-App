@@ -70,18 +70,28 @@ class TikTokExtractor(
     }
 
     private fun extractFromWebPage(url: String): ExtractedMedia? {
-        val request = Request.Builder()
+        val vaultCookie = CookieVaultManager.getCookieHeader("https://www.tiktok.com")
+            ?: CookieVaultManager.getCookieHeader("https://m.tiktok.com")
+
+        val reqBuilder = Request.Builder()
             .url(url)
             .header("User-Agent", desktopUa)
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             .header("Accept-Language", "th-TH,th;q=0.9,en-US;q=0.8")
-            .build()
+        if (!vaultCookie.isNullOrBlank()) {
+            reqBuilder.header("Cookie", vaultCookie)
+        }
+        val request = reqBuilder.build()
 
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return null
-            val cookies = response.headers("Set-Cookie")
+            val responseCookies = response.headers("Set-Cookie")
                 .mapNotNull { it.substringBefore(';').takeIf { pair -> pair.contains('=') } }
                 .joinToString("; ")
+            val mergedCookies = listOfNotNull(
+                vaultCookie?.takeIf { it.isNotBlank() },
+                responseCookies.takeIf { it.isNotBlank() }
+            ).joinToString("; ")
             val html = response.body?.string() ?: return null
 
             val jsonRaw = extractScriptTagJson(html, "__UNIVERSAL_DATA_FOR_REHYDRATION__")
@@ -107,7 +117,7 @@ class TikTokExtractor(
             val downloadHeaders = buildMap {
                 put("User-Agent", desktopUa)
                 put("Referer", "https://www.tiktok.com/")
-                if (cookies.isNotBlank()) put("Cookie", cookies)
+                if (mergedCookies.isNotBlank()) put("Cookie", mergedCookies)
             }
 
             // Parse TikTok Photo Mode / Slideshow (imagePost.images)
